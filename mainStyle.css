@@ -1,5 +1,20 @@
-.navBarButton
+.nav-bar-button
 {
     padding: 10px;
     background-color: aqua;
+}
+.width-stretch
+{
+    /*display:flex;
+    align-items: stretch;*/
+    width: 100%;
+}
+#aqua
+{
+    background-color: aqua;
+}
+img
+{
+    max-width: 100%;
+    height: auto;
 }
