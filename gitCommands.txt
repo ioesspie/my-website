@@ -1,0 +1,5 @@
+Check for remote updates	==     git fetch
+Check your status	        ==     git status
+See incoming commits	    ==     git log HEAD..origin/main --oneline
+Preview incoming code changes	== git diff HEAD origin/main
+Download and integrate changes	== git pull

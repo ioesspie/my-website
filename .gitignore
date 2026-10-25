@@ -1,3 +1,6 @@
 passwords.txt
-.DS_Store
-gitCommands.txt
+node_modules/
+data/
+uploads/
+.env
+*.db

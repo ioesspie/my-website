@@ -26,53 +26,8 @@
       }
     };
 
-    // --- FILM REVIEWS DATASET ---
-    const filmReviews = [
-      {
-        id: 1,
-        title: "Blade Runner 2049",
-        year: "2017",
-        director: "Denis Villeneuve",
-        genre: "Sci-Fi",
-        rating: 5,
-        summary: "A visual masterwork that builds upon the original cyberpunk masterpiece with emotional depth.",
-        review: "Blade Runner 2049 is a modern sci-fi benchmark. Denis Villeneuve and cinematographer Roger Deakins create an immersive neon-drenched dystopia. Gosling gives a subtle, deeply human performance as K, and Hans Zimmer's synth score vibrates right through you on vinyl or in high-fidelity.",
-        poster: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=300&q=80"
-      },
-      {
-        id: 2,
-        title: "Pulp Fiction",
-        year: "1994",
-        director: "Quentin Tarantino",
-        genre: "Crime",
-        rating: 5,
-        summary: "Non-linear storytelling paired with unforgettable dialogue and an iconic surf-rock soundtrack.",
-        review: "A pop-culture juggernaut that redefined indie cinema in the 90s. The electric dialogue, witty humor, and sharp soundtrack make this one of the most rewatchable crime films ever made.",
-        poster: "https://images.unsplash.com/photo-1594909122845-11baa439b7bf?auto=format&fit=crop&w=300&q=80"
-      },
-      {
-        id: 3,
-        title: "Spirited Away",
-        year: "2001",
-        director: "Hayao Miyazaki",
-        genre: "Animation",
-        rating: 5,
-        summary: "A breathtaking, hand-drawn fantasy journey rich with wonder and whimsical magic.",
-        review: "Studio Ghibli's crown jewel. Miyazaki's imagination shines through every frame of Chihiro's journey through the bathhouse world. Joe Hisaishi's piano soundtrack gives this film unmatched soul.",
-        poster: "https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=300&q=80"
-      },
-      {
-        id: 4,
-        title: "Drive",
-        year: "2011",
-        director: "Nicolas Winding Refn",
-        genre: "Drama",
-        rating: 4,
-        summary: "A stylish, synthwave noir thriller with incredible pacing and neon lighting.",
-        review: "Drive combines classic neon aesthetic with minimalist tension. The opening chase sequence is a masterclass in tension, and the electronic soundtrack elevates every moment.",
-        poster: "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=300&q=80"
-      }
-    ];
+    // --- FILM REVIEWS (loaded from API instead of hardcoded) ---
+    let filmReviews = [];
 
     // --- STATE MANAGEMENT ---
     let currentRecord = "about";
@@ -80,12 +35,75 @@
     let audioSFXEnabled = false;
     let audioCtx = null;
     let noiseNode = null;
+    let audioElement = null;
 
     // --- INITIALIZATION ---
     window.onload = function() {
-      renderFilms("all");
+      loadFilms();
+      loadCurrentTrack();
       setupDragAndDrop();
     };
+
+    // --- LOAD FILMS FROM API ---
+    async function loadFilms() {
+      try {
+        const res = await fetch('/api/films');
+        if (res.ok) {
+          filmReviews = await res.json();
+        }
+      } catch (err) {
+        console.log('Could not load films from API, using empty list.');
+      }
+      renderFilms("all");
+      populateGenreFilter();
+    }
+
+    // Dynamically populate the genre filter from loaded film data
+    function populateGenreFilter() {
+      const select = document.getElementById('genre-filter');
+      if (!select) return;
+      const genres = [...new Set(filmReviews.map(f => f.genre).filter(Boolean))].sort();
+      select.innerHTML = '<option value="all">All Genres</option>';
+      genres.forEach(g => {
+        const opt = document.createElement('option');
+        opt.value = g;
+        opt.textContent = g;
+        select.appendChild(opt);
+      });
+    }
+
+    // --- LOAD CURRENT MUSIC TRACK FROM API ---
+    async function loadCurrentTrack() {
+      try {
+        const res = await fetch('/api/tracks/current');
+        if (!res.ok) return;
+        const track = await res.json();
+        if (track && track.audio_path) {
+          audioElement = document.getElementById('music-player');
+          if (audioElement) {
+            audioElement.src = track.audio_path;
+            // Show track info
+            const titleEl = document.getElementById('track-title');
+            const artistEl = document.getElementById('track-artist');
+            const infoEl = document.getElementById('track-info');
+            if (titleEl) titleEl.textContent = track.title || 'Unknown Track';
+            if (artistEl) artistEl.textContent = track.artist || '';
+            if (infoEl) infoEl.classList.remove('hidden');
+          }
+        }
+      } catch (err) {
+        console.log('No current track available.');
+      }
+    }
+
+    // --- HALF-STAR RATING DISPLAY ---
+    // Rating is 0–10 (each unit = half a star). E.g. 7 = ★★★½☆
+    function renderStars(rating) {
+      const full = Math.floor(rating / 2);
+      const half = rating % 2 === 1;
+      const empty = 5 - full - (half ? 1 : 0);
+      return "★".repeat(full) + (half ? "½" : "") + "☆".repeat(empty);
+    }
 
     // --- DRAG AND DROP SETUP ---
     function setupDragAndDrop() {
@@ -163,6 +181,11 @@
       if (audioSFXEnabled) {
         startCrackleAudio();
       }
+
+      // Play music track if loaded
+      if (audioElement && audioElement.src) {
+        audioElement.play().catch(e => console.log('Audio autoplay blocked — click play again.'));
+      }
     }
 
     function stopPlayback() {
@@ -177,6 +200,11 @@
       document.getElementById("status-text").className = "text-amber-300";
 
       stopCrackleAudio();
+
+      // Pause music track
+      if (audioElement) {
+        audioElement.pause();
+      }
     }
 
     // --- WEB AUDIO API: REALISTIC VINYL CRACKLE SYNTHESIZER ---
@@ -257,24 +285,30 @@
 
       const filtered = genre === "all" ? filmReviews : filmReviews.filter(f => f.genre === genre);
 
+      if (filtered.length === 0) {
+        container.innerHTML = '<p class="text-zinc-500 text-xs col-span-2 text-center py-8 font-mono">No reviews available.</p>';
+        return;
+      }
+
       filtered.forEach(film => {
-        const stars = "★".repeat(film.rating) + "☆".repeat(5 - film.rating);
+        const stars = renderStars(film.rating);
+        const posterSrc = film.poster_path || `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
         const card = document.createElement("div");
         card.className = "bg-zinc-800/80 p-3 rounded-xl border border-zinc-700/60 hover:border-amber-500/50 transition-all flex space-x-3 cursor-pointer group";
         card.onclick = () => openModal(film);
 
         card.innerHTML = `
-          <img src="${film.poster}" class="w-16 h-20 object-cover rounded-md border border-zinc-700 flex-shrink-0" onerror="this.src='https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}'">
+          <img src="${posterSrc}" class="w-16 h-20 object-cover rounded-md border border-zinc-700 flex-shrink-0" onerror="this.src='https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}'">
           <div class="flex flex-col justify-between overflow-hidden">
             <div>
               <div class="flex items-center justify-between">
-                <span class="text-[9px] font-mono px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded">${film.genre}</span>
+                <span class="text-[9px] font-mono px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded">${film.genre || 'Uncategorized'}</span>
                 <span class="text-amber-400 text-xs tracking-tighter">${stars}</span>
               </div>
               <h3 class="font-bold text-sm text-amber-100 group-hover:text-amber-400 transition-colors mt-1 truncate">${film.title}</h3>
-              <p class="text-[11px] text-zinc-400">${film.year} • ${film.director}</p>
+              <p class="text-[11px] text-zinc-400">${film.year || ''} • ${film.director || 'Unknown'}</p>
             </div>
-            <p class="text-[10px] text-zinc-400 line-clamp-1 mt-1">${film.summary}</p>
+            <p class="text-[10px] text-zinc-400 line-clamp-1 mt-1">${film.teaser || ''}</p>
           </div>
         `;
         container.appendChild(card);
@@ -287,12 +321,13 @@
     }
 
     function openModal(film) {
-      document.getElementById("modal-poster").src = film.poster;
+      const posterSrc = film.poster_path || `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
+      document.getElementById("modal-poster").src = posterSrc;
       document.getElementById("modal-title").innerText = film.title;
-      document.getElementById("modal-meta").innerText = `${film.year} • Directed by ${film.director}`;
-      document.getElementById("modal-genre").innerText = film.genre;
-      document.getElementById("modal-stars").innerText = "★".repeat(film.rating) + "☆".repeat(5 - film.rating);
-      document.getElementById("modal-review").innerText = film.review;
+      document.getElementById("modal-meta").innerText = `${film.year || ''} • Directed by ${film.director || 'Unknown'}`;
+      document.getElementById("modal-genre").innerText = film.genre || 'Uncategorized';
+      document.getElementById("modal-stars").innerText = renderStars(film.rating);
+      document.getElementById("modal-review").innerText = film.review || 'No review available.';
 
       document.getElementById("film-modal").classList.remove("hidden");
     }
