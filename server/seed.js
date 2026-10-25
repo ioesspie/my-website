@@ -8,10 +8,8 @@
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 
-const bcrypt = require('bcrypt');
 const { db, runMigrations } = require('./db');
-
-const BCRYPT_ROUNDS = 12;
+const { hashPassword } = require('./password');
 
 // The original hardcoded film reviews from iancu.js, converted to DB format
 const sampleFilms = [
@@ -82,8 +80,13 @@ async function seed() {
   const existingAdmin = db.prepare('SELECT id FROM admins WHERE username = ?').get(username);
   if (existingAdmin) {
     console.log(`   Admin "${username}" already exists (id: ${existingAdmin.id}), skipping.`);
+    console.log('   (To change the password: npm run set-password)');
   } else {
-    const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    if (password.length < 10 || password.startsWith('change-me') || password === 'changeme') {
+      console.error('   ERROR: ADMIN_PASSWORD must be at least 10 characters and not the placeholder.');
+      process.exit(1);
+    }
+    const hash = await hashPassword(password);
     const result = db.prepare('INSERT INTO admins (username, password_hash) VALUES (?, ?)').run(username, hash);
     console.log(`   ✓ Admin "${username}" created (id: ${result.lastInsertRowid}).`);
   }

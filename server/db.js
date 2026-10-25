@@ -2,7 +2,10 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 
-const DB_PATH = path.join(__dirname, '..', 'data', 'portfolio.db');
+// DB_PATH can be overridden (used by the test suite to run against a throwaway DB)
+const DB_PATH = process.env.DB_PATH
+  ? path.resolve(process.env.DB_PATH)
+  : path.join(__dirname, '..', 'data', 'portfolio.db');
 const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations');
 
 // Ensure data directory exists
@@ -20,6 +23,9 @@ db.pragma('foreign_keys = ON');
 /**
  * Run any pending SQL migration files in order.
  * Tracks which migrations have been applied in a _migrations table.
+ * Each migration runs inside a transaction: it is applied completely or not at all.
+ * Migrations are append-only — never edit a file that has already been applied;
+ * add a new numbered file instead (e.g. 003_add_xyz.sql).
  */
 function runMigrations() {
   // Ensure migration tracking table exists
@@ -49,11 +55,13 @@ function runMigrations() {
 
     const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
     console.log(`  Applying migration: ${file}`);
-    db.exec(sql);
-    db.prepare('INSERT INTO _migrations (filename) VALUES (?)').run(file);
+    const apply = db.transaction(() => {
+      db.exec(sql);
+      db.prepare('INSERT INTO _migrations (filename) VALUES (?)').run(file);
+    });
+    apply();
     console.log(`  ✓ Applied ${file}`);
   }
 }
 
 module.exports = { db, runMigrations, DB_PATH };
-

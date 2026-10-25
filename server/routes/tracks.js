@@ -1,32 +1,49 @@
 const express = require('express');
 const { db } = require('../db');
+const v = require('../validate');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
 
+const TRACK_SCHEMA = {
+  title: x => v.optText(x, v.LIMITS.short, 'title'),
+  artist: x => v.optText(x, v.LIMITS.short, 'artist'),
+  album: x => v.optText(x, v.LIMITS.short, 'album'),
+  album_art_path: x => v.optMediaPath(x, 'images', 'album_art_path'),
+  audio_path: v.optAudioPath
+};
+
+// Format is derived from the file extension rather than trusted from the client
+function deriveFormat(audioPath) {
+  if (!audioPath) return null;
+  const ext = audioPath.split('?')[0].split('.').pop().toLowerCase();
+  return v.AUDIO_EXT.includes(ext) ? ext : null;
+}
+
+function present(t) {
+  return { ...t, is_current: !!t.is_current };
+}
+
 // ===========================
-// PUBLIC ROUTES (no auth)
+// PUBLIC ROUTES (read-only)
 // ===========================
 
-// GET /api/tracks — list all tracks (public metadata only)
+// GET /api/tracks — public track metadata
 publicRouter.get('/', (req, res) => {
   try {
-    const tracks = db.prepare('SELECT * FROM tracks ORDER BY created_at DESC').all();
-    res.json(tracks);
+    res.json(db.prepare('SELECT * FROM tracks ORDER BY created_at DESC, id DESC').all().map(present));
   } catch (err) {
     console.error('Error fetching tracks:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// GET /api/tracks/current — get the currently selected track
+// GET /api/tracks/current — the persistently selected track
 publicRouter.get('/current', (req, res) => {
   try {
     const track = db.prepare('SELECT * FROM tracks WHERE is_current = 1').get();
-    if (!track) {
-      return res.status(404).json({ error: 'No current track set' });
-    }
-    res.json(track);
+    if (!track) return res.status(404).json({ error: 'No current track set' });
+    res.json(present(track));
   } catch (err) {
     console.error('Error fetching current track:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -35,108 +52,88 @@ publicRouter.get('/current', (req, res) => {
 
 
 // ===========================
-// ADMIN ROUTES (auth required — applied via middleware in index.js)
+// ADMIN ROUTES (requireAdmin is applied in index.js)
 // ===========================
 
-// POST /api/admin/tracks — add a new track
+// POST /api/admin/tracks — add a track
 adminRouter.post('/', (req, res) => {
   try {
-    const { title, artist, album, album_art_path, audio_path, audio_format } = req.body;
-
-    if (!title || !title.trim()) {
-      return res.status(400).json({ error: 'Title is required' });
-    }
+    const { data, error } = v.applySchema(req.body, TRACK_SCHEMA);
+    if (error) return res.status(400).json({ error });
+    if (!data.title) return res.status(400).json({ error: 'Title is required' });
+    if (!data.audio_path) return res.status(400).json({ error: 'audio_path is required' });
 
     const result = db.prepare(`
       INSERT INTO tracks (title, artist, album, album_art_path, audio_path, audio_format, is_current)
       VALUES (?, ?, ?, ?, ?, ?, 0)
     `).run(
-      title.trim(),
-      artist || null,
-      album || null,
-      album_art_path || null,
-      audio_path || null,
-      audio_format || null
+      data.title, data.artist ?? null, data.album ?? null,
+      data.album_art_path ?? null, data.audio_path, deriveFormat(data.audio_path)
     );
 
-    const track = db.prepare('SELECT * FROM tracks WHERE id = ?').get(result.lastInsertRowid);
-    res.status(201).json(track);
+    res.status(201).json(present(db.prepare('SELECT * FROM tracks WHERE id = ?').get(result.lastInsertRowid)));
   } catch (err) {
     console.error('Error creating track:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// PUT /api/admin/tracks/:id — update a track
+// PUT /api/admin/tracks/:id — partial update
 adminRouter.put('/:id', (req, res) => {
   try {
-    const existing = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id);
-    if (!existing) {
+    const id = v.parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid id' });
+    if (!db.prepare('SELECT id FROM tracks WHERE id = ?').get(id)) {
       return res.status(404).json({ error: 'Track not found' });
     }
 
-    const { title, artist, album, album_art_path, audio_path, audio_format } = req.body;
+    const { data, error } = v.applySchema(req.body, TRACK_SCHEMA);
+    if (error) return res.status(400).json({ error });
+    if ('title' in data && !data.title) return res.status(400).json({ error: 'Title cannot be empty' });
+    if ('audio_path' in data && !data.audio_path) return res.status(400).json({ error: 'audio_path cannot be empty' });
+    if ('audio_path' in data) data.audio_format = deriveFormat(data.audio_path);
 
-    if (title !== undefined && !title.trim()) {
-      return res.status(400).json({ error: 'Title cannot be empty' });
+    const cols = Object.keys(data);
+    if (cols.length) {
+      db.prepare(`UPDATE tracks SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`)
+        .run(...cols.map(c => data[c]), id);
     }
-
-    db.prepare(`
-      UPDATE tracks SET
-        title = ?, artist = ?, album = ?, album_art_path = ?,
-        audio_path = ?, audio_format = ?
-      WHERE id = ?
-    `).run(
-      title !== undefined ? title.trim() : existing.title,
-      artist !== undefined ? artist : existing.artist,
-      album !== undefined ? album : existing.album,
-      album_art_path !== undefined ? album_art_path : existing.album_art_path,
-      audio_path !== undefined ? audio_path : existing.audio_path,
-      audio_format !== undefined ? audio_format : existing.audio_format,
-      req.params.id
-    );
-
-    const updated = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id);
-    res.json(updated);
+    res.json(present(db.prepare('SELECT * FROM tracks WHERE id = ?').get(id)));
   } catch (err) {
     console.error('Error updating track:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// PUT /api/admin/tracks/:id/set-current — set a track as the current playing track
+// PUT /api/admin/tracks/:id/set-current — select the track the site plays
 adminRouter.put('/:id/set-current', (req, res) => {
   try {
-    const track = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id);
-    if (!track) {
+    const id = v.parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid id' });
+    if (!db.prepare('SELECT id FROM tracks WHERE id = ?').get(id)) {
       return res.status(404).json({ error: 'Track not found' });
     }
 
-    // Clear all current flags, then set the selected one
-    const setCurrent = db.transaction(() => {
+    db.transaction(() => {
       db.prepare('UPDATE tracks SET is_current = 0 WHERE is_current = 1').run();
-      db.prepare('UPDATE tracks SET is_current = 1 WHERE id = ?').run(req.params.id);
-    });
-    setCurrent();
+      db.prepare('UPDATE tracks SET is_current = 1 WHERE id = ?').run(id);
+    })();
 
-    const updated = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id);
-    res.json(updated);
+    res.json(present(db.prepare('SELECT * FROM tracks WHERE id = ?').get(id)));
   } catch (err) {
     console.error('Error setting current track:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// DELETE /api/admin/tracks/:id — delete a track
+// DELETE /api/admin/tracks/:id
 adminRouter.delete('/:id', (req, res) => {
   try {
-    const existing = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Track not found' });
-    }
-
-    db.prepare('DELETE FROM tracks WHERE id = ?').run(req.params.id);
-    res.json({ message: 'Track deleted', id: parseInt(req.params.id) });
+    const id = v.parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid id' });
+    const r = db.prepare('DELETE FROM tracks WHERE id = ?').run(id);
+    if (!r.changes) return res.status(404).json({ error: 'Track not found' });
+    res.json({ message: 'Track deleted', id });
   } catch (err) {
     console.error('Error deleting track:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -144,4 +141,3 @@ adminRouter.delete('/:id', (req, res) => {
 });
 
 module.exports = { publicRouter, adminRouter };
-

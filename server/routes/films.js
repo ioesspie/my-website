@@ -1,38 +1,62 @@
 const express = require('express');
 const { db } = require('../db');
+const v = require('../validate');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
 
+// Fields accepted when creating/updating a review
+const FILM_SCHEMA = {
+  title: x => v.optText(x, v.LIMITS.short, 'title'),
+  year: v.optYear,
+  director: x => v.optText(x, v.LIMITS.short, 'director'),
+  genre: x => v.optList(x, 'genre'),
+  cast_members: x => v.optList(x, 'cast_members'),
+  rating: v.optRating,
+  teaser: x => v.optText(x, v.LIMITS.teaser, 'teaser'),
+  review: x => v.optText(x, v.LIMITS.review, 'review'),
+  poster_path: x => v.optMediaPath(x, 'images', 'poster_path'),
+  letterboxd_url: v.optLetterboxd,
+  status: v.optStatus,
+  metadata: v.optMetadata
+};
+const FILM_COLUMNS = Object.keys(FILM_SCHEMA);
+
+const getImagesStmt = db.prepare('SELECT * FROM film_images WHERE film_id = ? ORDER BY sort_order, id');
+
+// Shape a DB row for API output
+function present(film) {
+  let metadata = null;
+  try { metadata = film.metadata ? JSON.parse(film.metadata) : null; } catch { metadata = null; }
+  return {
+    ...film,
+    metadata,
+    genres: film.genre ? film.genre.split(',').map(s => s.trim()).filter(Boolean) : [],
+    cast: film.cast_members ? film.cast_members.split(',').map(s => s.trim()).filter(Boolean) : [],
+    stars: film.rating / 2,
+    images: getImagesStmt.all(film.id)
+  };
+}
+
+function badId(res) {
+  return res.status(400).json({ error: 'Invalid id' });
+}
+
 // ===========================
-// PUBLIC ROUTES (no auth)
+// PUBLIC ROUTES (no auth) — only published reviews are ever returned
 // ===========================
 
-// GET /api/films — list published films
+// GET /api/films?genre=Sci-Fi
 publicRouter.get('/', (req, res) => {
   try {
+    let films = db.prepare(
+      "SELECT * FROM films WHERE status = 'published' ORDER BY created_at DESC, id DESC"
+    ).all().map(present);
+
     const { genre } = req.query;
-    let films;
-
-    if (genre && genre !== 'all') {
-      films = db.prepare(
-        'SELECT * FROM films WHERE status = ? AND genre = ? ORDER BY created_at DESC'
-      ).all('published', genre);
-    } else {
-      films = db.prepare(
-        'SELECT * FROM films WHERE status = ? ORDER BY created_at DESC'
-      ).all('published');
+    if (typeof genre === 'string' && genre && genre !== 'all') {
+      films = films.filter(f => f.genres.includes(genre));
     }
-
-    // Attach still images to each film
-    const getImages = db.prepare(
-      'SELECT * FROM film_images WHERE film_id = ? ORDER BY sort_order'
-    );
-    films = films.map(f => ({
-      ...f,
-      images: getImages.all(f.id)
-    }));
-
     res.json(films);
   } catch (err) {
     console.error('Error fetching films:', err);
@@ -40,36 +64,29 @@ publicRouter.get('/', (req, res) => {
   }
 });
 
-// GET /api/films/genres — list distinct genres from published films
+// GET /api/films/genres — distinct genres across published reviews
 publicRouter.get('/genres', (req, res) => {
   try {
-    const genres = db.prepare(
-      "SELECT DISTINCT genre FROM films WHERE status = 'published' AND genre IS NOT NULL ORDER BY genre"
-    ).all().map(r => r.genre);
-
-    res.json(genres);
+    const rows = db.prepare(
+      "SELECT genre FROM films WHERE status = 'published' AND genre IS NOT NULL"
+    ).all();
+    const set = new Set();
+    rows.forEach(r => r.genre.split(',').map(s => s.trim()).filter(Boolean).forEach(g => set.add(g)));
+    res.json([...set].sort());
   } catch (err) {
     console.error('Error fetching genres:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// GET /api/films/:id — single published film
+// GET /api/films/:id — single published review
 publicRouter.get('/:id', (req, res) => {
   try {
-    const film = db.prepare(
-      'SELECT * FROM films WHERE id = ? AND status = ?'
-    ).get(req.params.id, 'published');
-
-    if (!film) {
-      return res.status(404).json({ error: 'Film not found' });
-    }
-
-    film.images = db.prepare(
-      'SELECT * FROM film_images WHERE film_id = ? ORDER BY sort_order'
-    ).all(film.id);
-
-    res.json(film);
+    const id = v.parseId(req.params.id);
+    if (!id) return badId(res);
+    const film = db.prepare("SELECT * FROM films WHERE id = ? AND status = 'published'").get(id);
+    if (!film) return res.status(404).json({ error: 'Film not found' });
+    res.json(present(film));
   } catch (err) {
     console.error('Error fetching film:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -78,157 +95,123 @@ publicRouter.get('/:id', (req, res) => {
 
 
 // ===========================
-// ADMIN ROUTES (auth required — applied via middleware in index.js)
+// ADMIN ROUTES (requireAdmin is applied in index.js)
 // ===========================
 
-// GET /api/admin/films — list all films including drafts
+// GET /api/admin/films — all reviews including drafts
 adminRouter.get('/', (req, res) => {
   try {
-    const films = db.prepare('SELECT * FROM films ORDER BY updated_at DESC').all();
-
-    const getImages = db.prepare(
-      'SELECT * FROM film_images WHERE film_id = ? ORDER BY sort_order'
-    );
-
-    res.json(films.map(f => ({ ...f, images: getImages.all(f.id) })));
+    const films = db.prepare('SELECT * FROM films ORDER BY updated_at DESC, id DESC').all();
+    res.json(films.map(present));
   } catch (err) {
     console.error('Error fetching admin films:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// POST /api/admin/films — create a new film review
+// GET /api/admin/films/:id — any review including drafts
+adminRouter.get('/:id', (req, res) => {
+  const id = v.parseId(req.params.id);
+  if (!id) return badId(res);
+  const film = db.prepare('SELECT * FROM films WHERE id = ?').get(id);
+  if (!film) return res.status(404).json({ error: 'Film not found' });
+  res.json(present(film));
+});
+
+// POST /api/admin/films — create
 adminRouter.post('/', (req, res) => {
   try {
-    const {
-      title, year, director, genre, cast_members,
-      rating, teaser, review, poster_path, letterboxd_url, status
-    } = req.body;
+    const { data, error } = v.applySchema(req.body, FILM_SCHEMA);
+    if (error) return res.status(400).json({ error });
+    if (!data.title) return res.status(400).json({ error: 'Title is required' });
 
-    if (!title || !title.trim()) {
-      return res.status(400).json({ error: 'Title is required' });
-    }
-
-    const ratingVal = Math.max(0, Math.min(10, parseInt(rating) || 0));
-    const statusVal = status === 'published' ? 'published' : 'draft';
-
-    const result = db.prepare(`
-      INSERT INTO films (title, year, director, genre, cast_members, rating, teaser, review, poster_path, letterboxd_url, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      title.trim(),
-      year || null,
-      director || null,
-      genre || null,
-      cast_members || null,
-      ratingVal,
-      teaser || null,
-      review || null,
-      poster_path || null,
-      letterboxd_url || null,
-      statusVal
-    );
+    const cols = FILM_COLUMNS.filter(c => data[c] !== undefined);
+    const result = db.prepare(
+      `INSERT INTO films (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+    ).run(...cols.map(c => data[c]));
 
     const film = db.prepare('SELECT * FROM films WHERE id = ?').get(result.lastInsertRowid);
-    res.status(201).json(film);
+    res.status(201).json(present(film));
   } catch (err) {
     console.error('Error creating film:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// PUT /api/admin/films/:id — update a film review
+// PUT /api/admin/films/:id — partial update (only provided fields change)
 adminRouter.put('/:id', (req, res) => {
   try {
-    const existing = db.prepare('SELECT * FROM films WHERE id = ?').get(req.params.id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Film not found' });
+    const id = v.parseId(req.params.id);
+    if (!id) return badId(res);
+    const existing = db.prepare('SELECT id FROM films WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Film not found' });
+
+    const { data, error } = v.applySchema(req.body, FILM_SCHEMA);
+    if (error) return res.status(400).json({ error });
+    if ('title' in data && !data.title) return res.status(400).json({ error: 'Title cannot be empty' });
+
+    const cols = Object.keys(data);
+    if (cols.length) {
+      db.prepare(
+        `UPDATE films SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`
+      ).run(...cols.map(c => data[c]), id);
     }
-
-    const {
-      title, year, director, genre, cast_members,
-      rating, teaser, review, poster_path, letterboxd_url, status
-    } = req.body;
-
-    if (title !== undefined && !title.trim()) {
-      return res.status(400).json({ error: 'Title cannot be empty' });
-    }
-
-    const ratingVal = rating !== undefined
-      ? Math.max(0, Math.min(10, parseInt(rating) || 0))
-      : existing.rating;
-    const statusVal = status !== undefined
-      ? (status === 'published' ? 'published' : 'draft')
-      : existing.status;
-
-    db.prepare(`
-      UPDATE films SET
-        title = ?, year = ?, director = ?, genre = ?, cast_members = ?,
-        rating = ?, teaser = ?, review = ?, poster_path = ?,
-        letterboxd_url = ?, status = ?, updated_at = datetime('now')
-      WHERE id = ?
-    `).run(
-      title !== undefined ? title.trim() : existing.title,
-      year !== undefined ? year : existing.year,
-      director !== undefined ? director : existing.director,
-      genre !== undefined ? genre : existing.genre,
-      cast_members !== undefined ? cast_members : existing.cast_members,
-      ratingVal,
-      teaser !== undefined ? teaser : existing.teaser,
-      review !== undefined ? review : existing.review,
-      poster_path !== undefined ? poster_path : existing.poster_path,
-      letterboxd_url !== undefined ? letterboxd_url : existing.letterboxd_url,
-      statusVal,
-      req.params.id
-    );
-
-    const updated = db.prepare('SELECT * FROM films WHERE id = ?').get(req.params.id);
-    res.json(updated);
+    res.json(present(db.prepare('SELECT * FROM films WHERE id = ?').get(id)));
   } catch (err) {
     console.error('Error updating film:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// DELETE /api/admin/films/:id — delete a film and its associated images
+// POST /api/admin/films/:id/publish  and  /unpublish
+function setStatus(status) {
+  return (req, res) => {
+    const id = v.parseId(req.params.id);
+    if (!id) return badId(res);
+    const r = db.prepare("UPDATE films SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, id);
+    if (!r.changes) return res.status(404).json({ error: 'Film not found' });
+    res.json(present(db.prepare('SELECT * FROM films WHERE id = ?').get(id)));
+  };
+}
+adminRouter.post('/:id/publish', setStatus('published'));
+adminRouter.post('/:id/unpublish', setStatus('draft'));
+
+// DELETE /api/admin/films/:id — delete review (stills cascade via FK)
 adminRouter.delete('/:id', (req, res) => {
   try {
-    const existing = db.prepare('SELECT * FROM films WHERE id = ?').get(req.params.id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Film not found' });
-    }
-
-    // Cascade deletes film_images via FK ON DELETE CASCADE,
-    // but we run an explicit delete for clarity and to support cleanup later.
-    db.prepare('DELETE FROM film_images WHERE film_id = ?').run(req.params.id);
-    db.prepare('DELETE FROM films WHERE id = ?').run(req.params.id);
-
-    res.json({ message: 'Film deleted', id: parseInt(req.params.id) });
+    const id = v.parseId(req.params.id);
+    if (!id) return badId(res);
+    const r = db.prepare('DELETE FROM films WHERE id = ?').run(id);
+    if (!r.changes) return res.status(404).json({ error: 'Film not found' });
+    res.json({ message: 'Film deleted', id });
   } catch (err) {
     console.error('Error deleting film:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// POST /api/admin/films/:id/images — add a still image to a film
+// POST /api/admin/films/:id/images — attach a still image
 adminRouter.post('/:id/images', (req, res) => {
   try {
-    const film = db.prepare('SELECT * FROM films WHERE id = ?').get(req.params.id);
-    if (!film) {
+    const id = v.parseId(req.params.id);
+    if (!id) return badId(res);
+    if (!db.prepare('SELECT id FROM films WHERE id = ?').get(id)) {
       return res.status(404).json({ error: 'Film not found' });
     }
 
-    const { image_path, caption, sort_order } = req.body;
-    if (!image_path) {
-      return res.status(400).json({ error: 'image_path is required' });
-    }
+    const img = v.optMediaPath(req.body.image_path, 'images', 'image_path');
+    if (img.error) return res.status(400).json({ error: img.error });
+    if (!img.value) return res.status(400).json({ error: 'image_path is required' });
+    const cap = v.optText(req.body.caption, v.LIMITS.short, 'caption');
+    if (cap.error) return res.status(400).json({ error: cap.error });
+    const order = Number.isInteger(Number(req.body.sort_order)) ? Number(req.body.sort_order) : 0;
 
     const result = db.prepare(
       'INSERT INTO film_images (film_id, image_path, caption, sort_order) VALUES (?, ?, ?, ?)'
-    ).run(req.params.id, image_path, caption || null, parseInt(sort_order) || 0);
+    ).run(id, img.value, cap.value || null, order);
+    db.prepare("UPDATE films SET updated_at = datetime('now') WHERE id = ?").run(id);
 
-    const image = db.prepare('SELECT * FROM film_images WHERE id = ?').get(result.lastInsertRowid);
-    res.status(201).json(image);
+    res.status(201).json(db.prepare('SELECT * FROM film_images WHERE id = ?').get(result.lastInsertRowid));
   } catch (err) {
     console.error('Error adding film image:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -238,13 +221,11 @@ adminRouter.post('/:id/images', (req, res) => {
 // DELETE /api/admin/films/images/:imageId — remove a still image
 adminRouter.delete('/images/:imageId', (req, res) => {
   try {
-    const existing = db.prepare('SELECT * FROM film_images WHERE id = ?').get(req.params.imageId);
-    if (!existing) {
-      return res.status(404).json({ error: 'Image not found' });
-    }
-
-    db.prepare('DELETE FROM film_images WHERE id = ?').run(req.params.imageId);
-    res.json({ message: 'Image removed', id: parseInt(req.params.imageId) });
+    const id = v.parseId(req.params.imageId);
+    if (!id) return badId(res);
+    const r = db.prepare('DELETE FROM film_images WHERE id = ?').run(id);
+    if (!r.changes) return res.status(404).json({ error: 'Image not found' });
+    res.json({ message: 'Image removed', id });
   } catch (err) {
     console.error('Error removing film image:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -252,4 +233,3 @@ adminRouter.delete('/images/:imageId', (req, res) => {
 });
 
 module.exports = { publicRouter, adminRouter };
-

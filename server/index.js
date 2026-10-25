@@ -3,9 +3,8 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') }
 const express = require('express');
 const session = require('express-session');
 const path = require('path');
-const fs = require('fs');
 
-const { db, runMigrations } = require('./db');
+const { db, runMigrations, DB_PATH } = require('./db');
 const SQLiteSessionStore = require('./sessionStore');
 const requireAdmin = require('./middleware/requireAdmin');
 
@@ -13,64 +12,96 @@ const requireAdmin = require('./middleware/requireAdmin');
 const authRoutes = require('./routes/auth');
 const { publicRouter: publicFilms, adminRouter: adminFilms } = require('./routes/films');
 const { publicRouter: publicTracks, adminRouter: adminTracks } = require('./routes/tracks');
+const { publicRouter: publicSettings, adminRouter: adminSettings } = require('./routes/settings');
 const uploadRoutes = require('./routes/upload');
+const { UPLOADS_DIR } = uploadRoutes;
+
+const IS_PROD = process.env.NODE_ENV === 'production';
+const ROOT = path.join(__dirname, '..');
+
+// --- Refuse to start with a missing/placeholder session secret ---
+const SECRET = process.env.SESSION_SECRET;
+if (!SECRET || SECRET.length < 16 || SECRET.startsWith('change-me')) {
+  console.error('ERROR: SESSION_SECRET in .env is missing, too short (<16 chars) or still the placeholder.');
+  console.error('Generate one with:  node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"');
+  process.exit(1);
+}
 
 // --- Initialize Database ---
-console.log('Initializing database...');
+console.log(`Initializing database (${path.relative(ROOT, DB_PATH) || DB_PATH})...`);
 runMigrations();
 console.log('Database ready.\n');
-
-// --- Ensure upload directories ---
-const uploadsDir = path.join(__dirname, '..', 'uploads');
-const imagesDir = path.join(uploadsDir, 'images');
-const audioDir = path.join(uploadsDir, 'audio');
-[uploadsDir, imagesDir, audioDir].forEach(dir => {
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-});
 
 // --- Express App ---
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Body parsing
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+app.disable('x-powered-by');
+if (IS_PROD) app.set('trust proxy', 1); // behind Render/Railway/Fly HTTPS proxy
+
+// Basic security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Body parsing (small JSON limit; files go through multer)
+app.use(express.json({ limit: '100kb' }));
 
 // Session configuration
 app.use(session({
+  name: 'hifi.sid',
   store: new SQLiteSessionStore(db),
-  secret: process.env.SESSION_SECRET || 'fallback-dev-secret',
+  secret: SECRET,
   resave: false,
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
-    secure: false,       // Set to true behind HTTPS in production
+    sameSite: 'lax',     // blocks cross-site POSTs carrying the cookie (CSRF mitigation)
+    secure: IS_PROD,     // HTTPS-only cookie in production
     maxAge: 24 * 60 * 60 * 1000  // 24 hours
   }
 }));
 
 // --- Static File Serving ---
-// Serve the existing website files (HTML, JS, CSS) from project root
-app.use(express.static(path.join(__dirname, '..'), {
-  index: 'iancu.html'    // Serve iancu.html as the default page
-}));
+// Only explicitly whitelisted public files are served. The project root also
+// contains .env, passwords.txt, data/ (the DB) and server code, which must
+// never be reachable over HTTP — so we do NOT serve the root directory.
+const PUBLIC_FILES = ['iancu.html', 'iancu.js', 'mainStyle.css', 'iancu-films.html'];
+app.get('/', (req, res) => res.sendFile(path.join(ROOT, 'iancu.html')));
+PUBLIC_FILES.forEach(f => app.get(`/${f}`, (req, res) => res.sendFile(path.join(ROOT, f))));
+app.use('/images', express.static(path.join(ROOT, 'images'), { dotfiles: 'deny' }));
 
-// Serve uploaded files
-app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+// Uploaded media (served with nosniff so files can't be interpreted as HTML/JS)
+app.use('/uploads', express.static(UPLOADS_DIR, { dotfiles: 'deny', index: false }));
 
 // --- API Routes ---
 app.use('/api/auth', authRoutes);
 app.use('/api/films', publicFilms);
 app.use('/api/tracks', publicTracks);
-app.use('/api/admin/films', requireAdmin, adminFilms);
-app.use('/api/admin/tracks', requireAdmin, adminTracks);
-app.use('/api/admin/upload', requireAdmin, uploadRoutes);
+app.use('/api/settings', publicSettings);
+app.use('/api/admin', requireAdmin);          // everything under /api/admin requires a session
+app.use('/api/admin/films', adminFilms);
+app.use('/api/admin/tracks', adminTracks);
+app.use('/api/admin/settings', adminSettings);
+app.use('/api/admin/upload', uploadRoutes);
+
+// Unknown API routes → JSON 404
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+// Final error handler — never leak stack traces to clients
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON' });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request body too large' });
+  console.error('Unhandled error:', err);
+  res.status(500).json({ error: 'Internal server error' });
+});
 
 // --- Start Server ---
 app.listen(PORT, () => {
   console.log(`🎵 Alex's Hi-Fi Portfolio server running at http://localhost:${PORT}`);
-  console.log(`   Public site:  http://localhost:${PORT}/iancu.html`);
   console.log(`   API base:     http://localhost:${PORT}/api`);
   console.log('');
 });
-

@@ -36,13 +36,36 @@
     let audioCtx = null;
     let noiseNode = null;
     let audioElement = null;
+    let crackleVolume = 0.5;
+
+    // Escape API-provided text before inserting it into HTML
+    function escapeHTML(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
 
     // --- INITIALIZATION ---
     window.onload = function() {
+      if (location.protocol === 'file:') {
+        console.warn('Opened via file:// — reviews and music need the server. Run `npm start` and open http://localhost:3000');
+      }
       loadFilms();
       loadCurrentTrack();
+      loadSettings();
       setupDragAndDrop();
     };
+
+    // --- LOAD SITE SETTINGS (vinyl crackle defaults) FROM API ---
+    async function loadSettings() {
+      try {
+        const res = await fetch('/api/settings');
+        if (!res.ok) return;
+        const s = await res.json();
+        if (typeof s.crackle_volume === 'number') crackleVolume = s.crackle_volume;
+        if (s.crackle_enabled && !audioSFXEnabled) toggleAudioCrackle();
+      } catch (err) {
+        console.log('Could not load settings.');
+      }
+    }
 
     // --- LOAD FILMS FROM API ---
     async function loadFilms() {
@@ -62,7 +85,7 @@
     function populateGenreFilter() {
       const select = document.getElementById('genre-filter');
       if (!select) return;
-      const genres = [...new Set(filmReviews.map(f => f.genre).filter(Boolean))].sort();
+      const genres = [...new Set(filmReviews.flatMap(f => f.genres || []))].sort();
       select.innerHTML = '<option value="all">All Genres</option>';
       genres.forEach(g => {
         const opt = document.createElement('option');
@@ -260,8 +283,13 @@
         filter.type = "lowpass";
         filter.frequency.value = 1200;
 
+        // Volume from site settings (0–1), independent of the music track
+        const gain = audioCtx.createGain();
+        gain.gain.value = crackleVolume * 2;
+
         noiseNode.connect(filter);
-        filter.connect(audioCtx.destination);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
         noiseNode.start();
       } catch(e) {
         console.log("Audio Context Error: ", e);
@@ -283,7 +311,7 @@
       const container = document.getElementById("films-grid");
       container.innerHTML = "";
 
-      const filtered = genre === "all" ? filmReviews : filmReviews.filter(f => f.genre === genre);
+      const filtered = genre === "all" ? filmReviews : filmReviews.filter(f => (f.genres || []).includes(genre));
 
       if (filtered.length === 0) {
         container.innerHTML = '<p class="text-zinc-500 text-xs col-span-2 text-center py-8 font-mono">No reviews available.</p>';
@@ -292,25 +320,28 @@
 
       filtered.forEach(film => {
         const stars = renderStars(film.rating);
-        const posterSrc = film.poster_path || `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
+        const fallback = `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
+        const posterSrc = film.poster_path || fallback;
         const card = document.createElement("div");
         card.className = "bg-zinc-800/80 p-3 rounded-xl border border-zinc-700/60 hover:border-amber-500/50 transition-all flex space-x-3 cursor-pointer group";
         card.onclick = () => openModal(film);
 
         card.innerHTML = `
-          <img src="${posterSrc}" class="w-16 h-20 object-cover rounded-md border border-zinc-700 flex-shrink-0" onerror="this.src='https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}'">
+          <img src="${escapeHTML(posterSrc)}" class="w-16 h-20 object-cover rounded-md border border-zinc-700 flex-shrink-0">
           <div class="flex flex-col justify-between overflow-hidden">
             <div>
               <div class="flex items-center justify-between">
-                <span class="text-[9px] font-mono px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded">${film.genre || 'Uncategorized'}</span>
+                <span class="text-[9px] font-mono px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded">${escapeHTML((film.genres || []).join(' / ') || 'Uncategorized')}</span>
                 <span class="text-amber-400 text-xs tracking-tighter">${stars}</span>
               </div>
-              <h3 class="font-bold text-sm text-amber-100 group-hover:text-amber-400 transition-colors mt-1 truncate">${film.title}</h3>
-              <p class="text-[11px] text-zinc-400">${film.year || ''} • ${film.director || 'Unknown'}</p>
+              <h3 class="font-bold text-sm text-amber-100 group-hover:text-amber-400 transition-colors mt-1 truncate">${escapeHTML(film.title)}</h3>
+              <p class="text-[11px] text-zinc-400">${escapeHTML(film.year || '')} • ${escapeHTML(film.director || 'Unknown')}</p>
             </div>
-            <p class="text-[10px] text-zinc-400 line-clamp-1 mt-1">${film.teaser || ''}</p>
+            <p class="text-[10px] text-zinc-400 line-clamp-1 mt-1">${escapeHTML(film.teaser || '')}</p>
           </div>
         `;
+        const img = card.querySelector('img');
+        img.onerror = () => { img.onerror = null; img.src = fallback; };
         container.appendChild(card);
       });
     }
@@ -325,9 +356,17 @@
       document.getElementById("modal-poster").src = posterSrc;
       document.getElementById("modal-title").innerText = film.title;
       document.getElementById("modal-meta").innerText = `${film.year || ''} • Directed by ${film.director || 'Unknown'}`;
-      document.getElementById("modal-genre").innerText = film.genre || 'Uncategorized';
+      document.getElementById("modal-genre").innerText = (film.genres || []).join(' / ') || 'Uncategorized';
       document.getElementById("modal-stars").innerText = renderStars(film.rating);
       document.getElementById("modal-review").innerText = film.review || 'No review available.';
+
+      const castEl = document.getElementById("modal-cast");
+      if (castEl) castEl.innerText = (film.cast && film.cast.length) ? `Starring ${film.cast.join(', ')}` : '';
+      const lb = document.getElementById("modal-letterboxd");
+      if (lb) {
+        if (film.letterboxd_url) { lb.href = film.letterboxd_url; lb.classList.remove("hidden"); }
+        else { lb.classList.add("hidden"); }
+      }
 
       document.getElementById("film-modal").classList.remove("hidden");
     }
