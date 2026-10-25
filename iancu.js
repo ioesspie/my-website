@@ -1,4 +1,5 @@
-const recordData = {
+ // --- RECORD DATA DEFINITIONS ---
+    const recordData = {
       about: {
         title: "ABOUT ME",
         color: "bg-amber-600",
