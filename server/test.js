@@ -339,3 +339,33 @@ test('repeated failed logins are throttled (429)', async () => {
   assert.equal(last.status, 429);
 });
 
+
+// ---------- Admin dashboard shell ----------
+test('/admin serves the dashboard shell (no-store, noindex) and its assets', async () => {
+  for (const p of ['/admin', '/admin/']) {
+    const r = await api('GET', p, { auth: false });
+    assert.equal(r.status, 200, p);
+    assert.match(r.body, /Studio Login/);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.match(r.headers.get('x-robots-tag'), /noindex/);
+  }
+  for (const p of ['/admin.js', '/admin.css']) {
+    assert.equal((await api('GET', p, { auth: false })).status, 200, p);
+  }
+  assert.equal((await api('GET', '/admin.html', { auth: false })).status, 404, 'raw file is only reachable via /admin');
+});
+
+test('dashboard files contain no secrets and the shell leaks no data', async () => {
+  const files = ['admin.html', 'admin.js', 'admin.css'].map(f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n');
+  assert.ok(!files.includes(ENV.SESSION_SECRET));
+  assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(files), 'no client-side credential storage');
+  const shell = (await api('GET', '/admin', { auth: false })).body;
+  assert.ok(!/Blade Runner|Pulp Fiction/.test(shell), 'shell has no review data');
+});
+
+test('admin and auth API responses are not cacheable', async () => {
+  for (const [m, u, b] of [['GET', '/api/admin/films'], ['POST', '/api/auth/login', { username: 'x', password: 'y' }], ['GET', '/api/auth/check']]) {
+    const r = await api(m, u, { auth: false, body: b });
+    assert.equal(r.headers.get('cache-control'), 'no-store', `${m} ${u}`);
+  }
+});

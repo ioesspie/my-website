@@ -29,6 +29,14 @@ browser can't call the API from a `file://` page.
 | `npm run set-password -- admin <new-password>` | Change the admin password (logs out all sessions) |
 | `npm test` | Integration tests against a temporary DB (never touches your real data) |
 
+## Admin dashboard
+
+Open **http://localhost:3000/admin** and sign in with your admin account.
+It manages film reviews (create, edit, publish/unpublish, delete, poster + stills, metadata),
+the music library (upload audio/artwork, choose the current track) and site settings
+(vinyl-crackle default). It uses only the API below; login is the server's HttpOnly session cookie.
+The `/admin` page itself is just a login shell — all data and actions are enforced server-side.
+
 ## Where data lives
 
 | What | Where | In git? |

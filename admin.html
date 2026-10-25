@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Studio · Hi-Fi Portfolio Admin</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="mainStyle.css">
+  <link rel="stylesheet" href="admin.css">
+  <script src="admin.js" defer></script>
+</head>
+<body class="admin-body">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <p id="boot" class="boot" role="status">Checking session…</p>
+
+  <!-- LOGIN -->
+  <section id="login-view" class="login-wrap" hidden>
+    <form id="login-form" class="login-card" novalidate>
+      <div class="login-disc" aria-hidden="true"><i class="fa-solid fa-record-vinyl"></i></div>
+      <h1 class="font-retro gold-text">Studio Login</h1>
+      <p class="muted">Private area for managing reviews, music and settings.</p>
+      <div id="login-msg" class="alert" role="alert" hidden></div>
+      <div class="field">
+        <label for="login-user">Username</label>
+        <input id="login-user" name="username" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="login-pass">Password</label>
+        <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn primary block" type="submit">Sign in</button>
+    </form>
+  </section>
+
+  <!-- APP -->
+  <div id="app-view" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <i class="fa-solid fa-record-vinyl" aria-hidden="true"></i>
+        <span class="font-retro">Hi-Fi Studio</span>
+      </div>
+      <nav aria-label="Admin sections">
+        <a href="#/overview" data-nav="overview"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Overview</span></a>
+        <a href="#/films" data-nav="films"><i class="fa-solid fa-film" aria-hidden="true"></i><span>Film reviews</span></a>
+        <a href="#/music" data-nav="music"><i class="fa-solid fa-music" aria-hidden="true"></i><span>Music library</span></a>
+        <a href="#/settings" data-nav="settings"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Settings</span></a>
+      </nav>
+      <div class="side-foot">
+        <span id="who" class="muted small"></span>
+        <a class="side-link" href="/" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i><span>View site</span></a>
+        <button id="logout-btn" class="side-link" type="button"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i><span>Log out</span></button>
+      </div>
+    </aside>
+    <main id="main" class="main" tabindex="-1">
+      <div id="view"></div>
+    </main>
+  </div>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title" class="font-retro"></h2>
+      <p id="confirm-msg" class="muted"></p>
+      <div class="actions end">
+        <button class="btn" value="cancel">Cancel</button>
+        <button id="confirm-ok" class="btn danger" value="ok">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>
+

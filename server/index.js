@@ -69,8 +69,15 @@ app.use(session({
 // Only explicitly whitelisted public files are served. The project root also
 // contains .env, passwords.txt, data/ (the DB) and server code, which must
 // never be reachable over HTTP — so we do NOT serve the root directory.
-const PUBLIC_FILES = ['iancu.html', 'iancu.js', 'mainStyle.css', 'iancu-films.html'];
+const PUBLIC_FILES = ['iancu.html', 'iancu.js', 'mainStyle.css', 'iancu-films.html', 'admin.js', 'admin.css'];
 app.get('/', (req, res) => res.sendFile(path.join(ROOT, 'iancu.html')));
+// Admin dashboard shell. It contains no data or secrets: every admin API call it makes
+// is protected server-side by requireAdmin. Kept out of search engines and caches.
+app.get(['/admin', '/admin/'], (req, res) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(ROOT, 'admin.html'));
+});
 PUBLIC_FILES.forEach(f => app.get(`/${f}`, (req, res) => res.sendFile(path.join(ROOT, f))));
 app.use('/images', express.static(path.join(ROOT, 'images'), { dotfiles: 'deny' }));
 
@@ -78,6 +85,11 @@ app.use('/images', express.static(path.join(ROOT, 'images'), { dotfiles: 'deny' 
 app.use('/uploads', express.static(UPLOADS_DIR, { dotfiles: 'deny', index: false }));
 
 // --- API Routes ---
+// Admin/auth responses must never be cached by browsers or proxies
+app.use(['/api/admin', '/api/auth'], (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 app.use('/api/auth', authRoutes);
 app.use('/api/films', publicFilms);
 app.use('/api/tracks', publicTracks);
