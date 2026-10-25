@@ -79,7 +79,7 @@ app.get(['/admin', '/admin/'], (req, res) => {
   res.sendFile(path.join(ROOT, 'admin.html'));
 });
 PUBLIC_FILES.forEach(f => app.get(`/${f}`, (req, res) => res.sendFile(path.join(ROOT, f))));
-app.use('/images', express.static(path.join(ROOT, 'images'), { dotfiles: 'deny' }));
+app.use('/images', express.static(path.join(ROOT, 'public', 'images'), { dotfiles: 'deny' }));
 
 // Uploaded media (served with nosniff so files can't be interpreted as HTML/JS)
 app.use('/uploads', express.static(UPLOADS_DIR, { dotfiles: 'deny', index: false }));

@@ -4,3 +4,4 @@ data/
 uploads/
 .env
 *.db
+to-do.txt
