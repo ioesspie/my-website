@@ -37,6 +37,9 @@
     let noiseNode = null;
     let audioElement = null;
     let crackleVolume = 0.5;
+    let soundtrackVolume = 0.8;
+    let previousVolume = 0.8;
+    let isMuted = false;
 
     // Escape API-provided text before inserting it into HTML
     function escapeHTML(s) {
@@ -48,11 +51,24 @@
       if (location.protocol === 'file:') {
         console.warn('Opened via file:// — reviews and music need the server. Run `npm start` and open http://localhost:3000');
       }
+      initAudio();
       loadFilms();
       loadCurrentTrack();
       loadSettings();
       setupDragAndDrop();
+      updateVolumeUI();
     };
+
+    function initAudio() {
+      audioElement = document.getElementById('music-player');
+      if (audioElement && !audioElement._hasInit) {
+        audioElement._hasInit = true;
+        audioElement.volume = isMuted ? 0 : soundtrackVolume;
+        audioElement.addEventListener('ended', () => {
+          stopPlayback();
+        });
+      }
+    }
 
     // --- LOAD SITE SETTINGS (vinyl crackle defaults) FROM API ---
     async function loadSettings() {
@@ -102,15 +118,54 @@
         if (!res.ok) return;
         const track = await res.json();
         if (track && track.audio_path) {
-          audioElement = document.getElementById('music-player');
+          if (!audioElement) {
+            initAudio();
+          }
           if (audioElement) {
             audioElement.src = track.audio_path;
+            audioElement.volume = isMuted ? 0 : soundtrackVolume;
             // Show track info
             const titleEl = document.getElementById('track-title');
             const artistEl = document.getElementById('track-artist');
             const infoEl = document.getElementById('track-info');
+            const coverContainer = document.getElementById('track-cover-container');
+            const coverImg = document.getElementById('track-cover');
+            const textContainer = document.getElementById('track-text-container');
+
             if (titleEl) titleEl.textContent = track.title || 'Unknown Track';
-            if (artistEl) artistEl.textContent = track.artist || '';
+            if (artistEl) {
+              const meta = [track.artist, track.album].filter(Boolean).join(' • ');
+              artistEl.textContent = meta || '';
+            }
+
+            // Cover artwork handling
+            if (coverContainer && coverImg) {
+              if (track.album_art_path) {
+                coverImg.onload = function() {
+                  coverContainer.classList.remove('hidden');
+                  if (textContainer) {
+                    textContainer.classList.remove('text-center');
+                    textContainer.classList.add('text-left');
+                  }
+                };
+                coverImg.onerror = function() {
+                  // Fallback: hide container without layout shift or broken icon
+                  coverContainer.classList.add('hidden');
+                  if (textContainer) {
+                    textContainer.classList.remove('text-left');
+                    textContainer.classList.add('text-center');
+                  }
+                };
+                coverImg.src = track.album_art_path;
+              } else {
+                coverContainer.classList.add('hidden');
+                if (textContainer) {
+                  textContainer.classList.remove('text-left');
+                  textContainer.classList.add('text-center');
+                }
+              }
+            }
+
             if (infoEl) infoEl.classList.remove('hidden');
           }
         }
@@ -157,7 +212,7 @@
 
     // --- CUE & SWITCH VINYL RECORD ---
     function cueRecord(key) {
-      if (currentRecord === key && isPlaying) return;
+      if (!recordData[key]) return;
 
       currentRecord = key;
       const data = recordData[key];
@@ -165,20 +220,21 @@
       // Update Label Styling on Platter
       const label = document.getElementById("platter-label");
       const labelTitle = document.getElementById("platter-label-title");
-      labelTitle.innerText = data.title;
+      if (labelTitle) labelTitle.innerText = data.title;
       
       // Update label color class
-      label.className = `w-1/3 h-1/3 rounded-full border-2 border-amber-500/40 flex flex-col items-center justify-center text-center p-1 text-[10px] font-bold text-zinc-950 shadow-inner transition-colors duration-500 ${data.color}`;
+      if (label) {
+        label.className = `w-1/3 h-1/3 rounded-full border-2 border-amber-500/40 flex flex-col items-center justify-center text-center p-1 text-[10px] font-bold text-zinc-950 shadow-inner transition-colors duration-500 ${data.color}`;
+      }
 
       // Update Page Display Content
       document.querySelectorAll(".page-content").forEach(el => el.classList.add("hidden"));
-      document.getElementById(`page-${key}`).classList.remove("hidden");
-      document.getElementById("current-badge").innerText = data.badge;
+      const targetPage = document.getElementById(`page-${key}`);
+      if (targetPage) targetPage.classList.remove("hidden");
+      const badgeEl = document.getElementById("current-badge");
+      if (badgeEl) badgeEl.innerText = data.badge;
 
-      // Automatically play record on cue
-      if (!isPlaying) {
-        startPlayback();
-      }
+      // Note: Album selection navigates to sections but must never start, restart, or alter playback
     }
 
     // --- PLAYBACK CONTROLS ---
@@ -191,36 +247,63 @@
     }
 
     function startPlayback() {
+      if (isPlaying) return;
       isPlaying = true;
-      document.getElementById("platter-vinyl").classList.add("spinning");
-      document.getElementById("tonearm").classList.add("playing");
+
+      const platter = document.getElementById("platter-vinyl");
+      if (platter) platter.classList.add("spinning");
+      const arm = document.getElementById("tonearm");
+      if (arm) arm.classList.add("playing");
       
       const playIcon = document.getElementById("play-icon");
-      playIcon.className = "fa-solid fa-pause text-amber-400 text-sm";
+      if (playIcon) playIcon.className = "fa-solid fa-pause text-amber-400 text-sm";
 
-      document.getElementById("status-text").innerText = "PLAYING";
-      document.getElementById("status-text").className = "text-emerald-400 font-bold";
+      const statusText = document.getElementById("status-text");
+      if (statusText) {
+        statusText.innerText = "PLAYING";
+        statusText.className = "text-emerald-400 font-bold";
+      }
 
       if (audioSFXEnabled) {
         startCrackleAudio();
       }
 
+      if (!audioElement) {
+        initAudio();
+      }
+
       // Play music track if loaded
       if (audioElement && audioElement.src) {
-        audioElement.play().catch(e => console.log('Audio autoplay blocked — click play again.'));
+        audioElement.volume = isMuted ? 0 : soundtrackVolume;
+        const playPromise = audioElement.play();
+        if (playPromise !== undefined) {
+          playPromise.catch(e => {
+            if (e.name !== 'AbortError') {
+              console.warn('Playback prevented or audio failed to load:', e);
+              stopPlayback();
+            }
+          });
+        }
       }
     }
 
     function stopPlayback() {
+      if (!isPlaying) return;
       isPlaying = false;
-      document.getElementById("platter-vinyl").classList.remove("spinning");
-      document.getElementById("tonearm").classList.remove("playing");
+
+      const platter = document.getElementById("platter-vinyl");
+      if (platter) platter.classList.remove("spinning");
+      const arm = document.getElementById("tonearm");
+      if (arm) arm.classList.remove("playing");
       
       const playIcon = document.getElementById("play-icon");
-      playIcon.className = "fa-solid fa-play text-amber-400 text-sm ml-0.5";
+      if (playIcon) playIcon.className = "fa-solid fa-play text-amber-400 text-sm ml-0.5";
 
-      document.getElementById("status-text").innerText = "STOPPED";
-      document.getElementById("status-text").className = "text-amber-300";
+      const statusText = document.getElementById("status-text");
+      if (statusText) {
+        statusText.innerText = "STOPPED";
+        statusText.className = "text-amber-300";
+      }
 
       stopCrackleAudio();
 
@@ -228,6 +311,88 @@
       if (audioElement) {
         audioElement.pause();
       }
+    }
+
+    // --- VOLUME & MUTE CONTROLS ---
+    function updateVolumeUI() {
+      const slider = document.getElementById('volume-slider');
+      const muteBtn = document.getElementById('mute-btn');
+      const muteIcon = document.getElementById('mute-icon');
+      const muteLabel = document.getElementById('mute-label');
+      const display = document.getElementById('volume-display');
+
+      if (slider) {
+        slider.value = soundtrackVolume;
+        const pct = Math.round(soundtrackVolume * 100);
+        slider.setAttribute('aria-valuenow', pct);
+        slider.setAttribute('aria-valuetext', `${pct}%`);
+      }
+
+      if (muteBtn && muteIcon) {
+        if (isMuted || soundtrackVolume === 0) {
+          muteBtn.classList.add('is-muted');
+          muteBtn.setAttribute('aria-pressed', 'true');
+          muteIcon.className = 'fa-solid fa-volume-xmark text-xs text-red-400';
+          if (display) {
+            display.textContent = isMuted ? 'MUTE' : '0%';
+            display.className = 'text-[9px] font-mono text-red-400 font-bold tracking-tight mt-0.5';
+          }
+          if (muteLabel) {
+            muteLabel.innerText = 'Muted';
+            muteLabel.className = 'text-[7px] font-mono text-red-400/80 uppercase tracking-widest mt-1';
+          }
+        } else {
+          muteBtn.classList.remove('is-muted');
+          muteBtn.setAttribute('aria-pressed', 'false');
+          muteIcon.className = soundtrackVolume < 0.4 ? 'fa-solid fa-volume-low text-xs text-amber-400' : 'fa-solid fa-volume-high text-xs text-amber-400';
+          if (display) {
+            display.textContent = `${Math.round(soundtrackVolume * 100)}%`;
+            display.className = 'text-[9px] font-mono text-amber-300 font-bold tracking-tight mt-0.5';
+          }
+          if (muteLabel) {
+            muteLabel.innerText = 'Mute';
+            muteLabel.className = 'text-[7px] font-mono text-amber-200/50 uppercase tracking-widest mt-1';
+          }
+        }
+      }
+    }
+
+    function handleVolumeInput(val) {
+      const v = Math.max(0, Math.min(1, parseFloat(val)));
+      soundtrackVolume = v;
+      
+      if (soundtrackVolume > 0) {
+        previousVolume = soundtrackVolume;
+        isMuted = false;
+      } else {
+        isMuted = true;
+      }
+
+      if (audioElement) {
+        audioElement.volume = isMuted ? 0 : soundtrackVolume;
+      }
+      updateVolumeUI();
+    }
+
+    function toggleMute() {
+      if (isMuted) {
+        // Unmute: restore previous volume setting
+        isMuted = false;
+        if (soundtrackVolume === 0) {
+          soundtrackVolume = previousVolume > 0 ? previousVolume : 0.8;
+        }
+      } else {
+        // Mute: silence audio without stopping playback or resetting volume level
+        isMuted = true;
+        if (soundtrackVolume > 0) {
+          previousVolume = soundtrackVolume;
+        }
+      }
+
+      if (audioElement) {
+        audioElement.volume = isMuted ? 0 : soundtrackVolume;
+      }
+      updateVolumeUI();
     }
 
     // --- WEB AUDIO API: REALISTIC VINYL CRACKLE SYNTHESIZER ---
@@ -254,38 +419,82 @@
         if (!audioCtx) {
           audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
 
-        // Generate Pink Noise Buffer for vinyl warm hiss
-        const bufferSize = audioCtx.sampleRate * 2;
-        const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        stopCrackleAudio();
+
+        // 8-second organic vinyl surface texture: subtle irregular crackles with soft transient pops
+        const sampleRate = audioCtx.sampleRate;
+        const bufferSize = sampleRate * 8;
+        const noiseBuffer = audioCtx.createBuffer(1, bufferSize, sampleRate);
         const output = noiseBuffer.getChannelData(0);
 
-        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        // 1. Gentle airy surface floor (high-pass difference to prevent any low-frequency hum)
+        let lastWhite = 0;
         for (let i = 0; i < bufferSize; i++) {
-          let white = Math.random() * 2 - 1;
-          b0 = 0.99886 * b0 + white * 0.0555179;
-          b1 = 0.99332 * b1 + white * 0.0750759;
-          b2 = 0.96900 * b2 + white * 0.1538520;
-          b3 = 0.86650 * b3 + white * 0.3104856;
-          b4 = 0.55000 * b4 + white * 0.5329522;
-          b5 = -0.7616 * b5 - white * 0.0168980;
-          output[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
-          output[i] *= 0.015; // Low volume crackle
-          b6 = white * 0.115926;
+          const white = Math.random() * 2 - 1;
+          const hp = (white - lastWhite) * 0.5;
+          lastWhite = white;
+          output[i] = hp * 0.0022; // very quiet subtle groove whisper
+        }
+
+        // 2. Micro-crackles (frequent tiny irregular ticks)
+        let nextCrackle = Math.floor(Math.random() * (sampleRate * 0.05));
+        for (let i = 0; i < bufferSize; i++) {
+          if (i >= nextCrackle) {
+            const crackleLen = Math.floor(sampleRate * (0.0005 + Math.random() * 0.0015));
+            const amp = (Math.random() * 0.025 + 0.008) * (Math.random() < 0.5 ? 1 : -1);
+            for (let j = 0; j < crackleLen && i + j < bufferSize; j++) {
+              const env = Math.exp(-j / (crackleLen * 0.25));
+              output[i + j] += amp * env * (Math.random() * 2 - 1);
+            }
+            nextCrackle = i + Math.floor(sampleRate * (0.02 + Math.random() * 0.08));
+          }
+        }
+
+        // 3. Soft transient dust pops (occasional subtle pops and clicks, 0.4s to 1.8s apart)
+        let nextPop = Math.floor(Math.random() * (sampleRate * 0.5));
+        for (let i = 0; i < bufferSize; i++) {
+          if (i >= nextPop) {
+            const popLen = Math.floor(sampleRate * (0.002 + Math.random() * 0.004));
+            const popFreq = 1600 + Math.random() * 2000;
+            const amp = (Math.random() * 0.045 + 0.02) * (Math.random() < 0.5 ? 1 : -1);
+            for (let j = 0; j < popLen && i + j < bufferSize; j++) {
+              const t = j / sampleRate;
+              const env = Math.exp(-j / (sampleRate * 0.001));
+              output[i + j] += amp * env * Math.sin(2 * Math.PI * popFreq * t);
+            }
+            nextPop = i + Math.floor(sampleRate * (0.4 + Math.random() * 1.6));
+          }
+        }
+
+        // High-pass filter buffer directly at 350Hz to guarantee zero DC offset or low rumble
+        const rc = 1.0 / (2 * Math.PI * 350);
+        const dt = 1.0 / sampleRate;
+        const alpha = rc / (rc + dt);
+        let prevInput = output[0];
+        let prevOutput = output[0];
+        for (let i = 1; i < bufferSize; i++) {
+          const current = output[i];
+          prevOutput = alpha * (prevOutput + current - prevInput);
+          prevInput = current;
+          output[i] = prevOutput;
         }
 
         noiseNode = audioCtx.createBufferSource();
         noiseNode.buffer = noiseBuffer;
         noiseNode.loop = true;
 
-        // Lowpass filter for analog warmth
+        // Warm analog lowpass filter to prevent harsh high static
         const filter = audioCtx.createBiquadFilter();
         filter.type = "lowpass";
-        filter.frequency.value = 1200;
+        filter.frequency.value = 6000;
 
         // Volume from site settings (0–1), independent of the music track
         const gain = audioCtx.createGain();
-        gain.gain.value = crackleVolume * 2;
+        gain.gain.value = crackleVolume * 1.5;
 
         noiseNode.connect(filter);
         filter.connect(gain);
