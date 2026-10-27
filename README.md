@@ -63,6 +63,9 @@ Public (read-only, no login): only published reviews are returned.
 | GET | `/api/films` (optional `?genre=Drama`) |
 | GET | `/api/films/genres` |
 | GET | `/api/films/:id` |
+| GET | `/api/projects` |
+| GET | `/api/projects/:id` |
+| GET | `/api/about` |
 | GET | `/api/tracks` |
 | GET | `/api/tracks/current` |
 | GET | `/api/settings` |
@@ -86,6 +89,13 @@ Admin (session cookie required; otherwise `401`):
 | DELETE | `/api/admin/films/:id` | stills are deleted too |
 | POST | `/api/admin/films/:id/images` | `{ image_path, caption?, sort_order? }` |
 | DELETE | `/api/admin/films/images/:imageId` | |
+| GET | `/api/admin/projects`, `/api/admin/projects/:id` | includes drafts |
+| POST | `/api/admin/projects` | create (defaults to `published`) |
+| PUT | `/api/admin/projects/:id` | partial update |
+| POST | `/api/admin/projects/:id/publish` · `/unpublish` | |
+| DELETE | `/api/admin/projects/:id` | |
+| GET | `/api/admin/about` | read site-wide About Me profile |
+| PUT | `/api/admin/about` | update `{ name, headline?, location?, bio, skills?, avatar_path? }` |
 | POST | `/api/admin/tracks` | `{ title, audio_path, artist?, album?, album_art_path? }` |
 | PUT | `/api/admin/tracks/:id` | partial update |
 | PUT | `/api/admin/tracks/:id/set-current` | |

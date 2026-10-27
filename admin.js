@@ -194,7 +194,11 @@
       else if (a === 'films' && !b) await renderFilmList();
       else if (a === 'films' && b === 'new') await renderFilmForm(null);
       else if (a === 'films' && Number.isInteger(Number(b)) && Number(b) > 0) await renderFilmForm(Number(b));
+      else if (a === 'projects' && !b) await renderProjects();
+      else if (a === 'projects' && b === 'new') await renderProjects('new');
+      else if (a === 'projects' && Number.isInteger(Number(b)) && Number(b) > 0) await renderProjects(Number(b));
       else if (a === 'music') await renderMusic();
+      else if (a === 'about') await renderAbout();
       else if (a === 'settings') await renderSettings();
       else { location.hash = '#/overview'; return; }
       focusHeading();
@@ -217,18 +221,20 @@
   /* ---------- Overview ---------- */
   async function renderOverview() {
     loading();
-    const [films, tracks, settings] = await Promise.all([
-      api('GET', '/api/admin/films'), api('GET', '/api/tracks'), api('GET', '/api/settings')
+    const [films, projects, tracks, settings] = await Promise.all([
+      api('GET', '/api/admin/films'), api('GET', '/api/admin/projects'), api('GET', '/api/tracks'), api('GET', '/api/settings')
     ]);
     const pub = films.filter(f => f.status === 'published').length;
+    const pubProjects = projects.filter(p => p.status === 'published').length;
     const cur = tracks.find(t => t.is_current);
     const recent = films.slice(0, 5);
     view.innerHTML = `
       ${pageHead('Overview', 'A quick look at what is on your site.',
-        '<a class="btn primary" href="#/films/new"><i class="fa-solid fa-plus" aria-hidden="true"></i> New review</a>')}
+        '<a class="btn primary" href="#/films/new"><i class="fa-solid fa-plus" aria-hidden="true"></i> New review</a> <a class="btn" href="#/projects"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i> Projects</a> <a class="btn" href="#/about"><i class="fa-solid fa-user-pen" aria-hidden="true"></i> About Me</a>')}
       <div class="stats">
         <div class="stat"><div class="num">${pub}</div><div class="lbl">Published reviews</div></div>
-        <div class="stat"><div class="num">${films.length - pub}</div><div class="lbl">Drafts</div></div>
+        <div class="stat"><div class="num">${films.length - pub}</div><div class="lbl">Draft reviews</div></div>
+        <div class="stat"><div class="num">${pubProjects}</div><div class="lbl">Published projects</div></div>
         <div class="stat"><div class="num">${tracks.length}</div><div class="lbl">Tracks</div></div>
         <div class="stat"><div class="num text">${cur ? esc(cur.title) : 'None selected'}</div><div class="lbl">Current track</div></div>
         <div class="stat"><div class="num text">${settings.crackle_enabled ? 'On' : 'Off'} · ${Math.round(settings.crackle_volume * 100)}%</div><div class="lbl">Vinyl crackle default</div></div>
@@ -726,6 +732,318 @@
     closeTrackForm(true);
     tracks = await api('GET', '/api/tracks');
     drawTracks();
+  }
+
+  /* ---------- Projects ---------- */
+  let projects = [];
+  let pf = null; // project form state: { id, image }
+
+  async function renderProjects(openTarget = null) {
+    loading();
+    projects = await api('GET', '/api/admin/projects');
+    pf = null;
+    view.innerHTML = `
+      ${pageHead('Projects', 'Create, edit, publish and remove featured portfolio projects.',
+        '<button class="btn primary" id="project-new"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add project</button>')}
+      <div id="project-form-wrap"></div>
+      <div id="project-list"></div>`;
+    $('#project-new').addEventListener('click', () => openProjectForm(null));
+    $('#project-list').addEventListener('click', guard(onProjectListClick));
+    drawProjects();
+    if (openTarget === 'new') openProjectForm(null);
+    else if (typeof openTarget === 'number') {
+      const found = projects.find(x => x.id === openTarget);
+      if (found) openProjectForm(found);
+    }
+  }
+
+  function drawProjects() {
+    const el = $('#project-list');
+    if (!projects.length) {
+      el.innerHTML = '<div class="empty">No projects yet. Add your first project to display it on the portfolio.</div>';
+      return;
+    }
+    el.innerHTML = projects.map(p => `
+      <article class="project-card" data-project-id="${p.id}">
+        <div class="thumb">${thumb(p.image_path, 'fa-diagram-project', p.title)}</div>
+        <div class="info">
+          <h3>
+            <span>${esc(p.title)}</span>
+            <span class="badge ${p.status}">${esc(p.status)}</span>
+            ${p.tech_stack ? `<span class="badge tech">${esc(p.tech_stack)}</span>` : ''}
+          </h3>
+          <p class="muted small">${esc(p.description || 'No description')}</p>
+          ${(p.source_url || p.live_url) ? `
+            <div class="links">
+              ${p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-code" aria-hidden="true"></i> Source Code</a>` : ''}
+              ${p.live_url ? `<a href="${esc(p.live_url)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Live Demo</a>` : ''}
+            </div>` : ''}
+        </div>
+        <div class="actions">
+          <button class="btn small" data-pact="${p.status === 'published' ? 'unpublish' : 'publish'}" data-id="${p.id}">${p.status === 'published' ? 'Unpublish' : 'Publish'}</button>
+          <button class="btn small" data-pact="edit" data-id="${p.id}">Edit</button>
+          <button class="btn small danger" data-pact="delete" data-id="${p.id}">Delete</button>
+        </div>
+      </article>`).join('');
+  }
+
+  async function onProjectListClick(e) {
+    const b = e.target.closest('button[data-pact]');
+    if (!b) return;
+    const id = Number(b.dataset.id);
+    const p = projects.find(x => x.id === id);
+    if (!p) return;
+    const act = b.dataset.pact;
+    if (act === 'edit') return openProjectForm(p);
+    if (act === 'delete') {
+      if (!await confirmDialog({ title: 'Delete project?', message: `“${p.title}” will be permanently removed. This cannot be undone.` })) return;
+      await busy(b, () => api('DELETE', `/api/admin/projects/${id}`));
+      if (pf && pf.id === id) closeProjectForm(true);
+      toast('Project deleted.');
+    } else if (act === 'publish' || act === 'unpublish') {
+      await busy(b, () => api('POST', `/api/admin/projects/${id}/${act}`));
+      toast(act === 'publish' ? 'Project published.' : 'Project moved to drafts.');
+    }
+    projects = await api('GET', '/api/admin/projects');
+    drawProjects();
+  }
+
+  function closeProjectForm(force = false) {
+    if (!force && dirty && !window.confirm('Discard your unsaved project changes?')) return false;
+    $('#project-form-wrap').innerHTML = '';
+    pf = null;
+    setDirty(false);
+    return true;
+  }
+
+  function openProjectForm(p) {
+    if (pf && !closeProjectForm()) return;
+    pf = { id: p ? p.id : null, image: p ? (p.image_path || null) : null };
+    $('#project-form-wrap').innerHTML = `
+      <form id="project-form" class="panel" novalidate aria-labelledby="pf-h">
+        <h2 id="pf-h">${p ? `Edit project: ${esc(p.title)}` : 'Add project'}</h2>
+        <div id="pf-errors" class="alert error" role="alert" hidden></div>
+        <div class="grid-2">
+          <div class="field"><label for="pf-title">Title *</label><input id="pf-title" maxlength="200" required value="${esc(p ? p.title : '')}"></div>
+          <div class="field"><label for="pf-tech">Tech stack / Tag</label><input id="pf-tech" maxlength="200" placeholder="e.g. JS / Web Audio API" value="${esc(p ? p.tech_stack || '' : '')}"></div>
+          <div class="field"><label for="pf-status">Status</label>
+            <select id="pf-status">
+              <option value="published" ${(!p || p.status === 'published') ? 'selected' : ''}>Published (visible on site)</option>
+              <option value="draft" ${(p && p.status === 'draft') ? 'selected' : ''}>Draft (hidden from site)</option>
+            </select>
+          </div>
+          <div class="field"><label for="pf-order">Display order</label><input id="pf-order" type="number" step="1" value="${esc(p && p.sort_order != null ? p.sort_order : projects.length + 1)}"><p class="hint">Lower numbers appear first.</p></div>
+          <div class="field"><label for="pf-source">Source code URL</label><input id="pf-source" type="url" placeholder="https://github.com/…" value="${esc(p ? p.source_url || '' : '')}"></div>
+          <div class="field"><label for="pf-live">Live demo URL</label><input id="pf-live" type="url" placeholder="https://…" value="${esc(p ? p.live_url || '' : '')}"></div>
+        </div>
+        <div class="field"><label for="pf-desc">Description</label><textarea id="pf-desc" rows="4" maxlength="20000">${esc(p ? p.description || '' : '')}</textarea></div>
+        <div class="field"><span class="label">Project image <span class="muted small">(optional)</span></span>
+          <div class="media-row">
+            <div class="poster-box" id="pf-img-box" style="width:110px;height:110px"></div>
+            <div class="media-ctrl">
+              <input type="file" id="pf-img-file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Upload project image">
+              <div class="actions"><button type="button" class="btn small danger" id="pf-img-remove">Remove image</button></div>
+              <p class="hint">Optional thumbnail (jpg, png, webp · max ${MAX_MB.image} MB).</p>
+            </div>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn primary" type="submit">${p ? 'Save project' : 'Add project'}</button>
+          <button class="btn" type="button" id="pf-cancel">Cancel</button>
+          <span id="dirty-note" class="dirty-note" hidden>● Unsaved changes</span>
+        </div>
+      </form>`;
+    const form = $('#project-form');
+    drawProjectImage();
+    form.addEventListener('input', () => setDirty(true));
+    form.addEventListener('change', () => setDirty(true));
+    form.addEventListener('submit', e => { e.preventDefault(); guard(saveProject)(); });
+    $('#pf-cancel').addEventListener('click', () => closeProjectForm());
+    $('#pf-img-file').addEventListener('change', guard(async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const r = await uploadFile('image', file);
+        pf.image = r.path;
+        drawProjectImage();
+        setDirty(true);
+        toast('Image uploaded — save the project to keep it.');
+      } finally { e.target.value = ''; }
+    }));
+    $('#pf-img-remove').addEventListener('click', () => { pf.image = null; drawProjectImage(); setDirty(true); });
+    $('#pf-title').focus();
+  }
+
+  function drawProjectImage() {
+    $('#pf-img-box').innerHTML = thumb(pf.image, 'fa-diagram-project', 'Project image preview');
+    $('#pf-img-remove').hidden = !pf.image;
+  }
+
+  function validHttpUrl(u) {
+    if (!u) return true;
+    try {
+      const parsed = new URL(u);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch { return false; }
+  }
+
+  async function saveProject() {
+    const v = id => $(id).value.trim();
+    const orderVal = v('#pf-order');
+    const data = {
+      title: v('#pf-title'),
+      tech_stack: v('#pf-tech') || null,
+      status: $('#pf-status').value,
+      sort_order: orderVal === '' ? 0 : Number(orderVal),
+      source_url: v('#pf-source') || null,
+      live_url: v('#pf-live') || null,
+      description: v('#pf-desc') || null,
+      image_path: pf.image
+    };
+    const errs = [];
+    if (!data.title) errs.push('Title is required.');
+    if (!Number.isInteger(data.sort_order)) errs.push('Display order must be a whole number.');
+    if (data.source_url && !validHttpUrl(data.source_url)) errs.push('Source code URL must be a valid http:// or https:// URL.');
+    if (data.live_url && !validHttpUrl(data.live_url)) errs.push('Live demo URL must be a valid http:// or https:// URL.');
+    const box = $('#pf-errors');
+    box.hidden = !errs.length;
+    box.innerHTML = errs.length ? `<ul>${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '';
+    if (errs.length) return;
+
+    const btn = $('#project-form button[type="submit"]');
+    try {
+      await busy(btn, () => pf.id
+        ? api('PUT', `/api/admin/projects/${pf.id}`, data)
+        : api('POST', '/api/admin/projects', data));
+    } catch (e) {
+      if (e.status !== 401) { box.hidden = false; box.innerHTML = esc(e.message); }
+      throw e;
+    }
+    toast(pf.id ? 'Project saved.' : 'Project added.');
+    closeProjectForm(true);
+    projects = await api('GET', '/api/admin/projects');
+    drawProjects();
+  }
+
+  /* ---------- About Me ---------- */
+  let af = null; // about form state: { avatar }
+
+  async function renderAbout() {
+    loading();
+    const a = await api('GET', '/api/admin/about');
+    af = { avatar: a.avatar_path || null };
+    const skillsStr = Array.isArray(a.skills) ? a.skills.join(', ') : (a.skills_text || '');
+    view.innerHTML = `
+      ${pageHead('About Me', 'Edit your profile, bio, skills and avatar displayed on the public site.',
+        a.updated_at ? `<span class="muted small">Last updated ${esc(fmtDate(a.updated_at))}</span>` : '')}
+      <form id="about-form" novalidate>
+        <div id="about-errors" class="alert error" role="alert" hidden></div>
+        <section class="panel"><h2>Profile details</h2>
+          <div class="grid-2">
+            <div class="field"><label for="ab-name">Name / Heading *</label><input id="ab-name" maxlength="200" required value="${esc(a.name || '')}"></div>
+            <div class="field"><label for="ab-headline">Headline / Role</label><input id="ab-headline" maxlength="200" placeholder="Digital Creator & Cinephile" value="${esc(a.headline || '')}"></div>
+          </div>
+          <div class="field"><label for="ab-location">Location</label><input id="ab-location" maxlength="200" placeholder="Based in Bucharest, Romania" value="${esc(a.location || '')}"></div>
+          <div class="field"><label for="ab-bio">Bio *</label><textarea id="ab-bio" rows="6" maxlength="20000" required>${esc(a.bio || '')}</textarea></div>
+          <div class="field"><label for="ab-skills">Core skills & tools</label>
+            <input id="ab-skills" aria-describedby="ab-skills-h" maxlength="1000" value="${esc(skillsStr)}">
+            <p class="hint" id="ab-skills-h">Comma-separated list of skills and tools shown as badges on your profile.</p>
+          </div>
+        </section>
+
+        <section class="panel"><h2>Avatar image</h2>
+          <div class="media-row">
+            <div class="poster-box" id="ab-avatar-box" style="width:110px;height:110px;border-radius:16px"></div>
+            <div class="media-ctrl">
+              <label class="label" for="ab-avatar-file">Upload new avatar (jpg, png, webp · max ${MAX_MB.image} MB)</label>
+              <input type="file" id="ab-avatar-file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+              <div class="actions">
+                <button type="button" class="btn small" id="ab-avatar-default">Use default photo</button>
+                <button type="button" class="btn small danger" id="ab-avatar-remove">Remove avatar</button>
+              </div>
+              <p class="hint">Uploading replaces the current avatar once you save.</p>
+            </div>
+          </div>
+        </section>
+
+        <div class="sticky-bar">
+          <button class="btn primary" type="submit" id="ab-save">Save profile</button>
+          <button class="btn" type="button" id="ab-reset">Reset changes</button>
+          <span id="dirty-note" class="dirty-note" hidden>● Unsaved changes</span>
+        </div>
+      </form>`;
+
+    drawAboutAvatar();
+    const form = $('#about-form');
+    form.addEventListener('input', () => setDirty(true));
+    form.addEventListener('change', () => setDirty(true));
+    $('#ab-reset').addEventListener('click', () => { setDirty(false); renderAbout().then(focusHeading); });
+    $('#ab-avatar-file').addEventListener('change', guard(async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const r = await uploadFile('image', file);
+        af.avatar = r.path;
+        drawAboutAvatar();
+        setDirty(true);
+        toast('Avatar uploaded — save the profile to keep it.');
+      } finally { e.target.value = ''; }
+    }));
+    $('#ab-avatar-default').addEventListener('click', () => {
+      af.avatar = '/images/iancu.jpeg';
+      drawAboutAvatar();
+      setDirty(true);
+    });
+    $('#ab-avatar-remove').addEventListener('click', () => {
+      af.avatar = null;
+      drawAboutAvatar();
+      setDirty(true);
+    });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      guard(saveAbout)();
+    });
+  }
+
+  function drawAboutAvatar() {
+    $('#ab-avatar-box').innerHTML = thumb(af.avatar, 'fa-user', 'Avatar preview');
+    $('#ab-avatar-remove').hidden = !af.avatar;
+  }
+
+  async function saveAbout() {
+    const v = id => $(id).value.trim();
+    const payload = {
+      name: v('#ab-name'),
+      headline: v('#ab-headline') || null,
+      location: v('#ab-location') || null,
+      bio: v('#ab-bio'),
+      skills: v('#ab-skills') || null,
+      avatar_path: af.avatar
+    };
+    const errs = [];
+    if (!payload.name) errs.push('Name / Heading is required.');
+    if (!payload.bio) errs.push('Bio is required.');
+    const box = $('#about-errors');
+    box.hidden = !errs.length;
+    box.innerHTML = errs.length ? `Please fix the following:<ul>${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '';
+    if (errs.length) {
+      box.scrollIntoView({ block: 'center' });
+      return;
+    }
+    try {
+      await busy($('#ab-save'), () => api('PUT', '/api/admin/about', payload));
+    } catch (e) {
+      if (e.status !== 401) {
+        box.hidden = false;
+        box.innerHTML = esc(e.message);
+        box.scrollIntoView({ block: 'center' });
+      }
+      throw e;
+    }
+    setDirty(false);
+    await renderAbout();
+    toast('About Me profile saved.');
+    focusHeading();
   }
 
   /* ---------- Settings ---------- */

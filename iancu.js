@@ -26,8 +26,9 @@
       }
     };
 
-    // --- FILM REVIEWS (loaded from API instead of hardcoded) ---
+    // --- FILM REVIEWS & PROJECTS (loaded from API instead of hardcoded) ---
     let filmReviews = [];
+    let projectsList = [];
 
     // --- STATE MANAGEMENT ---
     let currentRecord = "about";
@@ -52,7 +53,9 @@
         console.warn('Opened via file:// — reviews and music need the server. Run `npm start` and open http://localhost:3000');
       }
       initAudio();
+      loadAbout();
       loadFilms();
+      loadProjects();
       loadCurrentTrack();
       loadSettings();
       setupDragAndDrop();
@@ -81,6 +84,118 @@
       } catch (err) {
         console.log('Could not load settings.');
       }
+    }
+
+    // --- LOAD ABOUT ME PROFILE FROM API ---
+    async function loadAbout() {
+      try {
+        const res = await fetch('/api/about');
+        if (!res.ok) return;
+        const about = await res.json();
+        if (!about) return;
+
+        const nameEl = document.getElementById('about-name');
+        const headlineEl = document.getElementById('about-headline');
+        const locEl = document.getElementById('about-location');
+        const locTextEl = document.getElementById('about-location-text');
+        const bioEl = document.getElementById('about-bio');
+        const avatarWrap = document.getElementById('about-avatar-wrap');
+        const avatarImg = document.getElementById('about-avatar');
+        const skillsSec = document.getElementById('about-skills-section');
+        const skillsEl = document.getElementById('about-skills');
+
+        if (nameEl && about.name) nameEl.textContent = about.name;
+        if (headlineEl) {
+          headlineEl.textContent = about.headline || '';
+          headlineEl.classList.toggle('hidden', !about.headline);
+        }
+        if (locEl && locTextEl) {
+          locTextEl.textContent = about.location || '';
+          locEl.classList.toggle('hidden', !about.location);
+        }
+        if (bioEl && about.bio !== undefined) {
+          bioEl.textContent = about.bio || '';
+        }
+        if (avatarImg && avatarWrap) {
+          const fallback = `https://placehold.co/100x100/3a2010/e5dada?text=${encodeURIComponent(about.name || 'Profile')}`;
+          if (about.avatar_path) {
+            avatarImg.onerror = () => { avatarImg.onerror = null; avatarImg.src = fallback; };
+            avatarImg.src = about.avatar_path;
+            avatarImg.alt = about.name || 'Avatar';
+            avatarWrap.classList.remove('hidden');
+          } else {
+            avatarImg.src = fallback;
+            avatarImg.alt = about.name || 'Avatar';
+          }
+        }
+        if (skillsEl && skillsSec) {
+          const list = Array.isArray(about.skills)
+            ? about.skills
+            : (about.skills_text ? String(about.skills_text).split(',').map(s => s.trim()).filter(Boolean) : []);
+          if (list.length) {
+            skillsEl.innerHTML = list.map(skill =>
+              `<span class="px-3 py-1 bg-zinc-800 text-zinc-300 text-xs rounded-lg border border-zinc-700">${escapeHTML(skill)}</span>`
+            ).join('');
+            skillsSec.classList.remove('hidden');
+          } else {
+            skillsEl.innerHTML = '';
+            skillsSec.classList.add('hidden');
+          }
+        }
+      } catch (err) {
+        console.log('Could not load About Me profile from API.');
+      }
+    }
+
+    // --- LOAD PROJECTS FROM API ---
+    async function loadProjects() {
+      try {
+        const res = await fetch('/api/projects');
+        if (res.ok) {
+          projectsList = await res.json();
+          renderProjects();
+        }
+      } catch (err) {
+        console.log('Could not load projects from API.');
+      }
+    }
+
+    function renderProjects() {
+      const container = document.getElementById('projects-grid');
+      if (!container) return;
+      container.innerHTML = '';
+
+      if (!projectsList.length) {
+        container.innerHTML = '<p class="text-zinc-500 text-xs text-center py-8 font-mono">No projects available.</p>';
+        return;
+      }
+
+      projectsList.forEach(project => {
+        const card = document.createElement('div');
+        card.className = 'bg-zinc-800/60 p-4 rounded-xl border border-zinc-700/50 hover:border-amber-500/40 transition-colors flex gap-4';
+
+        const linksHTML = (project.source_url || project.live_url)
+          ? `<div class="mt-3 flex flex-wrap gap-3 text-xs">
+              ${project.source_url ? `<a href="${escapeHTML(project.source_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400 hover:underline flex items-center"><i class="fa-solid fa-code mr-1"></i> Source Code</a>` : ''}
+              ${project.live_url ? `<a href="${escapeHTML(project.live_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400 hover:underline flex items-center"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i> Live Demo</a>` : ''}
+            </div>`
+          : '';
+
+        card.innerHTML = `
+          ${project.image_path ? `<img src="${escapeHTML(project.image_path)}" alt="${escapeHTML(project.title)}" class="w-20 h-20 object-cover rounded-lg border border-zinc-700 flex-shrink-0">` : ''}
+          <div class="flex-1 min-w-0">
+            <div class="flex justify-between items-start gap-2">
+              <h3 class="font-bold text-amber-100 text-base">${escapeHTML(project.title)}</h3>
+              ${project.tech_stack ? `<span class="text-[10px] font-mono bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded border border-amber-500/30 flex-shrink-0">${escapeHTML(project.tech_stack)}</span>` : ''}
+            </div>
+            ${project.description ? `<p class="text-zinc-400 text-xs mt-1 whitespace-pre-line">${escapeHTML(project.description)}</p>` : ''}
+            ${linksHTML}
+          </div>
+        `;
+        const img = card.querySelector('img');
+        if (img) img.onerror = () => { img.remove(); };
+        container.appendChild(card);
+      });
     }
 
     // --- LOAD FILMS FROM API ---

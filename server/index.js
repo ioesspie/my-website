@@ -11,6 +11,8 @@ const requireAdmin = require('./middleware/requireAdmin');
 // Route modules
 const authRoutes = require('./routes/auth');
 const { publicRouter: publicFilms, adminRouter: adminFilms } = require('./routes/films');
+const { publicRouter: publicProjects, adminRouter: adminProjects } = require('./routes/projects');
+const { publicRouter: publicAbout, adminRouter: adminAbout } = require('./routes/about');
 const { publicRouter: publicTracks, adminRouter: adminTracks } = require('./routes/tracks');
 const { publicRouter: publicSettings, adminRouter: adminSettings } = require('./routes/settings');
 const uploadRoutes = require('./routes/upload');
@@ -92,10 +94,14 @@ app.use(['/api/admin', '/api/auth'], (req, res, next) => {
 });
 app.use('/api/auth', authRoutes);
 app.use('/api/films', publicFilms);
+app.use('/api/projects', publicProjects);
+app.use('/api/about', publicAbout);
 app.use('/api/tracks', publicTracks);
 app.use('/api/settings', publicSettings);
 app.use('/api/admin', requireAdmin);          // everything under /api/admin requires a session
 app.use('/api/admin/films', adminFilms);
+app.use('/api/admin/projects', adminProjects);
+app.use('/api/admin/about', adminAbout);
 app.use('/api/admin/tracks', adminTracks);
 app.use('/api/admin/settings', adminSettings);
 app.use('/api/admin/upload', uploadRoutes);

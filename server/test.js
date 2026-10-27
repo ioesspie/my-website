@@ -108,6 +108,13 @@ test('anonymous visitors get 401 on every admin endpoint', async () => {
     ['PUT', '/api/admin/films/1', { title: 'Hack' }],
     ['POST', '/api/admin/films/1/unpublish'],
     ['DELETE', '/api/admin/films/1'],
+    ['GET', '/api/admin/projects'],
+    ['POST', '/api/admin/projects', { title: 'Hack' }],
+    ['PUT', '/api/admin/projects/1', { title: 'Hack' }],
+    ['POST', '/api/admin/projects/1/unpublish'],
+    ['DELETE', '/api/admin/projects/1'],
+    ['GET', '/api/admin/about'],
+    ['PUT', '/api/admin/about', { name: 'Hack', bio: 'Hack' }],
     ['POST', '/api/admin/tracks', { title: 'x', audio_path: 'https://e.com/a.mp3' }],
     ['PUT', '/api/admin/tracks/1/set-current'],
     ['PUT', '/api/admin/settings', { crackle_enabled: true }],
@@ -299,6 +306,93 @@ test('vinyl crackle settings are stored separately and validated', async () => {
   assert.equal((await api('PUT', '/api/admin/settings', { body: { is_admin: true } })).status, 400);
 });
 
+// ---------- Projects CRUD & Validation ----------
+test('public can list the 3 seeded projects; admin can create, edit, unpublish/publish, and validate projects', async () => {
+  const initial = await api('GET', '/api/projects', { auth: false });
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.length, 3);
+  assert.equal(initial.body[0].title, 'ToneSynth Web Audio Engine');
+
+  // Create a new project
+  const created = await api('POST', '/api/admin/projects', {
+    body: {
+      title: 'Analog Groove Visualizer',
+      description: 'Real-time WebGL oscilloscope for vinyl playback.',
+      tech_stack: 'WebGL / Web Audio',
+      source_url: 'https://github.com/ioesspie/groove-viz',
+      live_url: 'https://example.com/groove-viz',
+      image_path: state.posterPath,
+      sort_order: 0
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.status, 'published');
+  state.projectId = created.body.id;
+
+  // Visible publicly
+  const pubList = await api('GET', '/api/projects', { auth: false });
+  assert.equal(pubList.body.length, 4);
+  assert.ok(pubList.body.some(p => p.id === state.projectId));
+
+  // Edit project
+  const edited = await api('PUT', `/api/admin/projects/${state.projectId}`, {
+    body: { description: 'Updated oscilloscope description.' }
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.description, 'Updated oscilloscope description.');
+  assert.equal(edited.body.title, 'Analog Groove Visualizer');
+
+  // Unpublish hides from public
+  const unpub = await api('POST', `/api/admin/projects/${state.projectId}/unpublish`);
+  assert.equal(unpub.status, 200);
+  assert.equal(unpub.body.status, 'draft');
+  assert.equal((await api('GET', `/api/projects/${state.projectId}`, { auth: false })).status, 404);
+
+  // Re-publish for persistence test
+  assert.equal((await api('POST', `/api/admin/projects/${state.projectId}/publish`)).body.status, 'published');
+
+  // Validation rejects invalid inputs
+  for (const bad of [
+    { title: '' },
+    { title: 'X', status: 'archived' },
+    { title: 'X', source_url: 'javascript:alert(1)' },
+    { title: 'X', live_url: 'not-a-url' },
+    { title: 'X', image_path: '/etc/passwd' }
+  ]) {
+    const r = await api('POST', '/api/admin/projects', { body: bad });
+    assert.equal(r.status, 400, `should reject ${JSON.stringify(bad)}`);
+  }
+});
+
+// ---------- About Me Read, Update & Validation ----------
+test('public can read seeded About Me; admin can update and validate About Me', async () => {
+  const initial = await api('GET', '/api/about', { auth: false });
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.name, 'Iancu-Victor Jelea');
+  assert.ok(Array.isArray(initial.body.skills) && initial.body.skills.includes('C++'));
+
+  const updated = await api('PUT', '/api/admin/about', {
+    body: {
+      name: 'Iancu-Victor Jelea',
+      headline: 'Systems & Backend Developer',
+      location: 'Bucharest, Romania',
+      bio: 'Updated bio text for persistence verification.',
+      skills: ['C++', 'Node.js', 'SQLite', 'Film Criticism'],
+      avatar_path: '/images/iancu.jpeg'
+    }
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.equal(updated.body.headline, 'Systems & Backend Developer');
+  assert.equal(updated.body.bio, 'Updated bio text for persistence verification.');
+  assert.deepEqual(updated.body.skills, ['C++', 'Node.js', 'SQLite', 'Film Criticism']);
+
+  // Validation rejects invalid updates
+  assert.equal((await api('PUT', '/api/admin/about', { body: {} })).status, 400);
+  assert.equal((await api('PUT', '/api/admin/about', { body: { name: '' } })).status, 400);
+  assert.equal((await api('PUT', '/api/admin/about', { body: { bio: '' } })).status, 400);
+  assert.equal((await api('PUT', '/api/admin/about', { body: { avatar_path: 'javascript:alert(1)' } })).status, 400);
+});
+
 // ---------- Persistence across restart ----------
 test('data AND admin session persist across a server restart', async () => {
   await stopServer();
@@ -308,6 +402,16 @@ test('data AND admin session persist across a server restart', async () => {
   assert.equal(film.status, 200);
   assert.equal(film.body.teaser, 'Edited teaser');
   assert.equal(film.body.images.length, 1);
+
+  const proj = await api('GET', `/api/projects/${state.projectId}`, { auth: false });
+  assert.equal(proj.status, 200);
+  assert.equal(proj.body.description, 'Updated oscilloscope description.');
+
+  const about = await api('GET', '/api/about', { auth: false });
+  assert.equal(about.status, 200);
+  assert.equal(about.body.headline, 'Systems & Backend Developer');
+  assert.equal(about.body.bio, 'Updated bio text for persistence verification.');
+
   assert.equal((await api('GET', '/api/tracks/current', { auth: false })).body.id, state.trackId);
   assert.equal((await api('GET', '/api/settings', { auth: false })).body.crackle_enabled, true);
   assert.equal((await fetch(BASE + state.posterPath)).status, 200, 'uploaded file persists');
@@ -315,9 +419,12 @@ test('data AND admin session persist across a server restart', async () => {
 });
 
 // ---------- Deletes ----------
-test('admin deletes still, track, and review (stills cascade)', async () => {
+test('admin deletes still, track, project, and review (stills cascade)', async () => {
   assert.equal((await api('DELETE', `/api/admin/films/images/${state.stillId}`)).status, 200);
   assert.equal((await api('DELETE', `/api/admin/tracks/${state.track2}`)).status, 200);
+  assert.equal((await api('DELETE', `/api/admin/projects/${state.projectId}`)).status, 200);
+  assert.equal((await api('GET', `/api/admin/projects/${state.projectId}`)).status, 404);
+  assert.equal((await api('DELETE', `/api/admin/projects/${state.projectId}`)).status, 404);
   await api('POST', `/api/admin/films/${state.filmId}/images`, { body: { image_path: state.posterPath } });
   assert.equal((await api('DELETE', `/api/admin/films/${state.filmId}`)).status, 200);
   assert.equal((await api('GET', `/api/admin/films/${state.filmId}`)).status, 404);

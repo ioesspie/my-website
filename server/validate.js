@@ -61,7 +61,7 @@ function optLetterboxd(v) {
   return { value: v.trim() };
 }
 
-// Media references must be uploaded files (/uploads/<kind>/...) or absolute https URLs
+// Media references must be uploaded files (/uploads/<kind>/...), static /images/... or absolute https URLs
 function optMediaPath(v, kind, field) {
   if (v === undefined) return { skip: true };
   if (v === null || v === '') return { value: null };
@@ -69,8 +69,38 @@ function optMediaPath(v, kind, field) {
   const s = v.trim();
   const local = new RegExp(`^/uploads/${kind}/[a-f0-9]{16}\\.[a-z0-9]{2,5}$`);
   if (local.test(s)) return { value: s };
+  if (kind === 'images' && /^\/images\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(s)) return { value: s };
   if (/^https:\/\/[^\s"'<>]+$/i.test(s) && s.length <= 2000) return { value: s };
   return { error: `${field} must be an uploaded /uploads/${kind}/ path or an https URL` };
+}
+
+function optHttpUrl(v, field) {
+  if (v === undefined) return { skip: true };
+  if (v === null || v === '') return { value: null };
+  if (typeof v !== 'string') return { error: `${field} must be a string` };
+  const s = v.trim();
+  if (!/^https?:\/\/[^\s"'<>]+$/i.test(s) || s.length > 2000) {
+    return { error: `${field} must be a valid http:// or https:// URL` };
+  }
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      return { error: `${field} must be an http:// or https:// URL` };
+    }
+    return { value: s };
+  } catch {
+    return { error: `${field} must be a valid http:// or https:// URL` };
+  }
+}
+
+function optSortOrder(v) {
+  if (v === undefined) return { skip: true };
+  if (v === null || v === '') return { value: 0 };
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < -10000 || n > 10000) {
+    return { error: 'sort_order must be an integer' };
+  }
+  return { value: n };
 }
 
 const AUDIO_EXT = ['mp3', 'ogg', 'wav', 'flac', 'm4a'];
@@ -131,6 +161,6 @@ function parseId(v) {
 
 module.exports = {
   LIMITS, optText, optList, optYear, optRating, optStatus, optLetterboxd,
-  optMediaPath, optAudioPath, optMetadata, applySchema, parseId, AUDIO_EXT
+  optMediaPath, optHttpUrl, optSortOrder, optAudioPath, optMetadata, applySchema, parseId, AUDIO_EXT
 };
 
