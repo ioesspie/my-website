@@ -38,6 +38,48 @@ body {
       box-shadow: 0 10px 25px rgba(0,0,0,0.8), inset 0 0 15px rgba(255,255,255,0.1);
     }
 
+    /* Miniature Navigation Vinyl Discs (in Record Crate) */
+    .crate-vinyl {
+      position: relative;
+      background: radial-gradient(circle at center,
+        #151312 0%, #151312 10%,
+        #272320 12%, #12100f 14%,
+        #2b2724 22%, #12100f 24%,
+        #25211f 34%, #141211 36%,
+        #2d2925 46%, #12100f 48%,
+        #252220 58%, #141211 60%,
+        #2d2925 70%, #12100f 72%,
+        #292522 84%, #12100f 86%,
+        #231f1d 94%, #110f0e 98%,
+        #4a3f36 100%
+      );
+      /* Subtle rim outline + dark drop shadow to separate disc cleanly from dark card background */
+      box-shadow:
+        0 0 0 1px rgba(212, 175, 55, 0.28),
+        0 0 0 1.5px rgba(26, 17, 14, 0.9),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+        inset 0 0 4px rgba(0, 0, 0, 0.8),
+        0 4px 10px rgba(0, 0, 0, 0.65);
+      transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+                  box-shadow 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    /* Subtle specular reflection gloss across crate vinyl records */
+    .crate-vinyl::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      pointer-events: none;
+      background: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.16) 0%,
+        rgba(255, 255, 255, 0.04) 28%,
+        rgba(0, 0, 0, 0) 50%,
+        rgba(255, 255, 255, 0.08) 100%
+      );
+    }
+
     /* Spinning Animation */
     .spinning {
       animation: spin 2.17s linear infinite;
@@ -81,16 +123,62 @@ body {
       background: #7a4843;
     }
 
-    /* Record Dragging Visuals */
+    /* Record Dragging & Navigation Card Visuals */
     .record-item {
-      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+                  box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+                  border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+                  background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
       cursor: grab;
+      outline: none;
+      user-select: none;
     }
     .record-item:active {
       cursor: grabbing;
+      transform: translateY(-2px) scale(0.99);
     }
     .record-item:hover {
-      transform: translateY(-8px) rotate(-2deg);
+      transform: translateY(-5px);
+      box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(245, 158, 11, 0.35);
+    }
+    .record-item:hover .crate-vinyl {
+      transform: rotate(18deg) scale(1.05);
+      box-shadow:
+        0 0 0 1px rgba(245, 158, 11, 0.55),
+        0 0 0 2px rgba(26, 17, 14, 0.9),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+        inset 0 0 5px rgba(0, 0, 0, 0.85),
+        0 6px 14px rgba(0, 0, 0, 0.75);
+    }
+    /* Keyboard Accessible Focus */
+    .record-item:focus-visible {
+      outline: 2px solid #d4af37;
+      outline-offset: 2px;
+      border-color: #d4af37;
+      transform: translateY(-4px);
+      box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.25), 0 8px 16px rgba(0, 0, 0, 0.6);
+    }
+    .record-item:focus-visible .crate-vinyl {
+      box-shadow:
+        0 0 0 1.5px #d4af37,
+        0 0 0 2.5px rgba(26, 17, 14, 0.9),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.25),
+        inset 0 0 5px rgba(0, 0, 0, 0.85),
+        0 6px 14px rgba(0, 0, 0, 0.75);
+    }
+    /* Active Selected Record State */
+    .record-item.is-active-album {
+      border-color: rgba(212, 175, 55, 0.7);
+      background-color: rgba(39, 39, 42, 0.95);
+      box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.3), 0 8px 18px rgba(0, 0, 0, 0.6);
+    }
+    .record-item.is-active-album .crate-vinyl {
+      box-shadow:
+        0 0 0 1.5px rgba(245, 158, 11, 0.85),
+        0 0 0 2.5px rgba(26, 17, 14, 0.9),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.25),
+        inset 0 0 5px rgba(0, 0, 0, 0.85),
+        0 6px 14px rgba(0, 0, 0, 0.75);
     }
 
     /* Subtle Record Sheen */

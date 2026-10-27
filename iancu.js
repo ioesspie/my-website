@@ -234,6 +234,17 @@
       const badgeEl = document.getElementById("current-badge");
       if (badgeEl) badgeEl.innerText = data.badge;
 
+      // Update active selection state on crate record items
+      document.querySelectorAll(".record-item").forEach(item => {
+        item.classList.remove("is-active-album");
+        item.setAttribute("aria-selected", "false");
+      });
+      const activeItem = document.getElementById(`album-${key}`);
+      if (activeItem) {
+        activeItem.classList.add("is-active-album");
+        activeItem.setAttribute("aria-selected", "true");
+      }
+
       // Note: Album selection navigates to sections but must never start, restart, or alter playback
     }
 

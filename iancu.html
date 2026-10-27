@@ -356,12 +356,14 @@
       </div>
 
       <!-- Vinyl Crate Grid -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4" role="tablist" aria-label="Portfolio sections">
         
         <!-- Record 1: About Me -->
-        <div onclick="cueRecord('about')" draggable="true" ondragstart="dragStart(event, 'about')" class="record-item bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
-          <div class="w-12 h-12 rounded-full vinyl-grooves relative flex items-center justify-center flex-shrink-0 shadow-md">
-            <div class="w-4 h-4 rounded-full bg-amber-600 border border-amber-400"></div>
+        <div id="album-about" onclick="cueRecord('about')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();cueRecord('about');}" role="tab" aria-selected="true" aria-controls="page-about" tabindex="0" draggable="true" ondragstart="dragStart(event, 'about')" class="record-item is-active-album bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
+          <div class="w-12 h-12 rounded-full vinyl-grooves crate-vinyl relative flex items-center justify-center flex-shrink-0 shadow-md">
+            <div class="w-4 h-4 rounded-full bg-amber-600 border border-amber-400 relative z-10 flex items-center justify-center">
+              <div class="w-1 h-1 rounded-full bg-zinc-900"></div>
+            </div>
           </div>
           <div class="overflow-hidden">
             <h4 class="text-xs font-bold text-amber-200 group-hover:text-amber-400 transition-colors truncate">1. About Me</h4>
@@ -370,9 +372,11 @@
         </div>
 
         <!-- Record 2: Film Reviews -->
-        <div onclick="cueRecord('films')" draggable="true" ondragstart="dragStart(event, 'films')" class="record-item bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
-          <div class="w-12 h-12 rounded-full vinyl-grooves relative flex items-center justify-center flex-shrink-0 shadow-md">
-            <div class="w-4 h-4 rounded-full bg-red-600 border border-red-400"></div>
+        <div id="album-films" onclick="cueRecord('films')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();cueRecord('films');}" role="tab" aria-selected="false" aria-controls="page-films" tabindex="0" draggable="true" ondragstart="dragStart(event, 'films')" class="record-item bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
+          <div class="w-12 h-12 rounded-full vinyl-grooves crate-vinyl relative flex items-center justify-center flex-shrink-0 shadow-md">
+            <div class="w-4 h-4 rounded-full bg-red-600 border border-red-400 relative z-10 flex items-center justify-center">
+              <div class="w-1 h-1 rounded-full bg-zinc-900"></div>
+            </div>
           </div>
           <div class="overflow-hidden">
             <h4 class="text-xs font-bold text-amber-200 group-hover:text-amber-400 transition-colors truncate">2. Film Reviews</h4>
@@ -381,9 +385,11 @@
         </div>
 
         <!-- Record 3: Projects -->
-        <div onclick="cueRecord('projects')" draggable="true" ondragstart="dragStart(event, 'projects')" class="record-item bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
-          <div class="w-12 h-12 rounded-full vinyl-grooves relative flex items-center justify-center flex-shrink-0 shadow-md">
-            <div class="w-4 h-4 rounded-full bg-blue-600 border border-blue-400"></div>
+        <div id="album-projects" onclick="cueRecord('projects')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();cueRecord('projects');}" role="tab" aria-selected="false" aria-controls="page-projects" tabindex="0" draggable="true" ondragstart="dragStart(event, 'projects')" class="record-item bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
+          <div class="w-12 h-12 rounded-full vinyl-grooves crate-vinyl relative flex items-center justify-center flex-shrink-0 shadow-md">
+            <div class="w-4 h-4 rounded-full bg-blue-600 border border-blue-400 relative z-10 flex items-center justify-center">
+              <div class="w-1 h-1 rounded-full bg-zinc-900"></div>
+            </div>
           </div>
           <div class="overflow-hidden">
             <h4 class="text-xs font-bold text-amber-200 group-hover:text-amber-400 transition-colors truncate">3. Projects</h4>
@@ -392,9 +398,11 @@
         </div>
 
         <!-- Record 4: Contact -->
-        <div onclick="cueRecord('contact')" draggable="true" ondragstart="dragStart(event, 'contact')" class="record-item bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
-          <div class="w-12 h-12 rounded-full vinyl-grooves relative flex items-center justify-center flex-shrink-0 shadow-md">
-            <div class="w-4 h-4 rounded-full bg-emerald-600 border border-emerald-400"></div>
+        <div id="album-contact" onclick="cueRecord('contact')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();cueRecord('contact');}" role="tab" aria-selected="false" aria-controls="page-contact" tabindex="0" draggable="true" ondragstart="dragStart(event, 'contact')" class="record-item bg-zinc-900 p-3 rounded-xl border border-amber-900/30 flex items-center space-x-3 group hover:border-amber-500/60">
+          <div class="w-12 h-12 rounded-full vinyl-grooves crate-vinyl relative flex items-center justify-center flex-shrink-0 shadow-md">
+            <div class="w-4 h-4 rounded-full bg-emerald-600 border border-emerald-400 relative z-10 flex items-center justify-center">
+              <div class="w-1 h-1 rounded-full bg-zinc-900"></div>
+            </div>
           </div>
           <div class="overflow-hidden">
             <h4 class="text-xs font-bold text-amber-200 group-hover:text-amber-400 transition-colors truncate">4. Contact</h4>
