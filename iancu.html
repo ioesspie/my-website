@@ -567,27 +567,9 @@
           </div>
         </div>
 
-        <!-- Metadata Column (Rating, Genre, Director, Cast & Letterboxd) -->
+        <!-- Metadata Column (Director, Cast & Letterboxd) -->
         <div id="modal-meta-col" class="film-modal-meta-col">
           <div class="space-y-3 text-xs">
-            <!-- Rating & Stars -->
-            <div id="modal-rating-section">
-              <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Rating</span>
-              <div class="flex items-center gap-2 flex-wrap">
-                <div id="modal-stars" class="text-amber-400 text-sm tracking-wider"></div>
-                <span id="modal-rating-num" class="hidden text-xs font-mono text-amber-300/80 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20"></span>
-              </div>
-            </div>
-
-            <!-- Genre & Runtime -->
-            <div id="modal-genre-section">
-              <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Genre</span>
-              <div class="flex items-center gap-2 flex-wrap">
-                <span id="modal-genre" class="text-[10px] font-mono px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded border border-amber-500/30">GENRE</span>
-                <span id="modal-runtime" class="hidden text-[10px] font-mono px-2 py-0.5 bg-zinc-800 text-zinc-400 rounded border border-zinc-700"></span>
-              </div>
-            </div>
-
             <!-- Director -->
             <div id="modal-director-section">
               <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Director</span>
@@ -628,10 +610,18 @@
 
       <!-- RIGHT COLUMN: TITLE & FULL REVIEW (Maximized vertical space) -->
       <div id="modal-col-right" class="film-modal-col-right">
-        <!-- Title & Subtitle Header -->
+        <!-- Title & Subtitle Header (Restored Genre & Star Rating) -->
         <div id="modal-header-col" class="film-modal-header-col pr-8 md:pr-10">
+          <div class="flex items-center gap-2 flex-wrap mb-1">
+            <span id="modal-genre" class="text-[10px] font-mono px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded border border-amber-500/30">GENRE</span>
+            <span id="modal-runtime" class="hidden text-[10px] font-mono px-2 py-0.5 bg-zinc-800 text-zinc-400 rounded border border-zinc-700"></span>
+          </div>
           <h3 id="modal-title" class="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-bold font-retro text-amber-100 tracking-wide leading-tight">Film Title</h3>
           <p id="modal-meta" class="text-xs sm:text-sm text-zinc-400 mt-1 font-mono">Year • Director</p>
+          <div class="flex items-center gap-2 mt-2">
+            <div id="modal-stars" class="text-amber-400 text-sm tracking-wider"></div>
+            <span id="modal-rating-num" class="hidden text-xs font-mono text-amber-300/80 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20"></span>
+          </div>
         </div>
 
         <!-- Full Review Container (Maximized vertical reading space, no redundant header/teaser) -->
