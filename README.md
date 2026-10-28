@@ -1,4 +1,4 @@
-# Alex's Hi-Fi Portfolio — backend
+# Ioesspie's Hi-Fi Portfolio — backend
 
 Vinyl-themed portfolio served by a small **Node.js + Express + SQLite** backend with
 session-based admin authentication and local file uploads.

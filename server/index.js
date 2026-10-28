@@ -68,7 +68,7 @@ app.use(session({
 }));
 
 // --- Static File Serving ---
-// Only explicitly whitelisted public files are served. The project root also
+// Only explicitly whitelisted public files and public/ assets are served. The project root also
 // contains .env, passwords.txt, data/ (the DB) and server code, which must
 // never be reachable over HTTP — so we do NOT serve the root directory.
 const PUBLIC_FILES = ['iancu.html', 'iancu.js', 'mainStyle.css', 'iancu-films.html', 'admin.js', 'admin.css'];
@@ -81,6 +81,8 @@ app.get(['/admin', '/admin/'], (req, res) => {
   res.sendFile(path.join(ROOT, 'admin.html'));
 });
 PUBLIC_FILES.forEach(f => app.get(`/${f}`, (req, res) => res.sendFile(path.join(ROOT, f))));
+// Public assets (favicons, manifest, etc.) and images
+app.use(express.static(path.join(ROOT, 'public'), { dotfiles: 'deny' }));
 app.use('/images', express.static(path.join(ROOT, 'public', 'images'), { dotfiles: 'deny' }));
 
 // Uploaded media (served with nosniff so files can't be interpreted as HTML/JS)
@@ -119,7 +121,7 @@ app.use((err, req, res, next) => {
 
 // --- Start Server ---
 app.listen(PORT, () => {
-  console.log(`🎵 Alex's Hi-Fi Portfolio server running at http://localhost:${PORT}`);
+  console.log(`🎵 Ioesspie's Hi-Fi Portfolio server running at http://localhost:${PORT}`);
   console.log(`   API base:     http://localhost:${PORT}/api`);
   console.log('');
 });

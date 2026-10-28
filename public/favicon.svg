@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="grooveShine" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+      <stop offset="0%" stop-color="#181412"/>
+      <stop offset="40%" stop-color="#221c18"/>
+      <stop offset="65%" stop-color="#14110f"/>
+      <stop offset="85%" stop-color="#28201a"/>
+      <stop offset="100%" stop-color="#0d0b0a"/>
+    </radialGradient>
+    <linearGradient id="sheen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.14)"/>
+      <stop offset="25%" stop-color="rgba(255,255,255,0.0)"/>
+      <stop offset="50%" stop-color="rgba(255,255,255,0.18)"/>
+      <stop offset="75%" stop-color="rgba(255,255,255,0.0)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.14)"/>
+    </linearGradient>
+    <linearGradient id="goldLabel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="50%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Vinyl Body -->
+  <circle cx="32" cy="32" r="30" fill="url(#grooveShine)" stroke="#382e28" stroke-width="1"/>
+
+  <!-- Specular Light Reflection -->
+  <circle cx="32" cy="32" r="29.5" fill="url(#sheen)"/>
+
+  <!-- Concentric Grooves -->
+  <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="0.8"/>
+  <circle cx="32" cy="32" r="22" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="0.8"/>
+  <circle cx="32" cy="32" r="18" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="0.8"/>
+  <circle cx="32" cy="32" r="15" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="0.8"/>
+
+  <!-- Center Amber Label -->
+  <circle cx="32" cy="32" r="12" fill="url(#goldLabel)" stroke="#fbbf24" stroke-width="0.8"/>
+  <circle cx="32" cy="32" r="8" fill="none" stroke="rgba(180,83,9,0.45)" stroke-width="0.6"/>
+
+  <!-- Spindle Rim & Hole -->
+  <circle cx="32" cy="32" r="3.4" fill="#fef3c7"/>
+  <circle cx="32" cy="32" r="2.4" fill="#0d0b0a"/>
+</svg>
