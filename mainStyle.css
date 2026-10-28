@@ -536,12 +536,127 @@ body {
       }
     }
 
+    /* ==========================================================================
+       Film Review Modal — Desktop Two-Column & Mobile Responsive Layout
+       ========================================================================== */
+
+    #film-modal {
+      will-change: opacity, backdrop-filter;
+    }
+
+    .film-modal-card {
+      background: linear-gradient(145deg, rgba(24, 18, 15, 0.98) 0%, rgba(14, 10, 9, 0.98) 100%);
+      transform-origin: center center;
+      will-change: transform, opacity;
+      box-shadow: 
+        inset 0 0 24px rgba(0, 0, 0, 0.8),
+        0 30px 70px -10px rgba(0, 0, 0, 0.95),
+        0 0 0 1px rgba(245, 158, 11, 0.28);
+    }
+
+    /* Mobile Layout (< 768px): Top section (poster + key info) with full-width review below */
+    @media (max-width: 767.98px) {
+      .film-modal-card {
+        display: grid;
+        grid-template-columns: 110px minmax(0, 1fr);
+        grid-template-areas:
+          "poster header"
+          "review review"
+          "meta   meta";
+        column-gap: 1rem;
+        row-gap: 0.9rem;
+        max-height: 90vh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .film-modal-poster-col {
+        grid-area: poster;
+      }
+
+      .film-modal-header-col {
+        grid-area: header;
+      }
+
+      .film-modal-review-col {
+        grid-area: review;
+      }
+
+      .film-modal-meta-col {
+        grid-area: meta;
+      }
+
+      .film-modal-review-scroll {
+        overflow-y: visible; /* on mobile, entire card scrolls naturally with finger momentum */
+      }
+
+      #modal-review {
+        font-size: 0.9375rem; /* ~15px */
+        line-height: 1.7;
+      }
+    }
+
+    /* Desktop Layout (>= 768px): Spacious Two-Column Experience */
+    @media (min-width: 768px) {
+      .film-modal-card {
+        display: grid;
+        grid-template-columns: 260px minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+        grid-template-areas:
+          "poster header"
+          "meta   review";
+        column-gap: 2rem;
+        row-gap: 1.25rem;
+        height: 620px;
+        max-height: 85vh;
+        overflow: hidden;
+      }
+
+      @media (min-width: 1024px) {
+        .film-modal-card {
+          grid-template-columns: 280px minmax(0, 1fr);
+          height: 660px;
+        }
+      }
+
+      .film-modal-poster-col {
+        grid-area: poster;
+      }
+
+      .film-modal-meta-col {
+        grid-area: meta;
+        overflow-y: auto;
+        padding-right: 0.5rem;
+      }
+
+      .film-modal-header-col {
+        grid-area: header;
+      }
+
+      .film-modal-review-col {
+        grid-area: review;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .film-modal-review-scroll {
+        overflow-y: auto;
+        height: 100%;
+      }
+
+      #modal-review {
+        font-size: 1rem; /* 16px */
+        line-height: 1.75;
+      }
+    }
+
     /* Respect Reduced Motion Preferences */
     @media (prefers-reduced-motion: reduce) {
       .panel-top-bar,
       .panel-expand-btn,
       .panel-close-btn,
-      .panel-dock-btn {
+      .panel-dock-btn,
+      .film-modal-card {
         transition: none !important;
       }
     }

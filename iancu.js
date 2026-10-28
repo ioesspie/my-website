@@ -651,85 +651,7 @@
       }
     }
 
-    // --- FILM REVIEWS RENDER & MODAL ---
-    function renderFilms(genre) {
-      const container = document.getElementById("films-grid");
-      container.innerHTML = "";
-
-      const filtered = genre === "all" ? filmReviews : filmReviews.filter(f => (f.genres || []).includes(genre));
-
-      if (filtered.length === 0) {
-        container.innerHTML = '<p class="text-zinc-500 text-xs col-span-2 text-center py-8 font-mono">No reviews available.</p>';
-        return;
-      }
-
-      filtered.forEach(film => {
-        const stars = renderStars(film.rating);
-        const fallback = `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
-        const posterSrc = film.poster_path || fallback;
-        const card = document.createElement("div");
-        card.className = "bg-zinc-800/80 p-3 rounded-xl border border-zinc-700/60 hover:border-amber-500/50 transition-all flex space-x-3 cursor-pointer group";
-        card.onclick = () => openModal(film);
-
-        card.innerHTML = `
-          <img src="${escapeHTML(posterSrc)}" class="w-16 h-20 object-cover rounded-md border border-zinc-700 flex-shrink-0">
-          <div class="flex flex-col justify-between overflow-hidden">
-            <div>
-              <div class="flex items-center justify-between">
-                <span class="text-[9px] font-mono px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded">${escapeHTML((film.genres || []).join(' / ') || 'Uncategorized')}</span>
-                <span class="text-amber-400 text-xs tracking-tighter">${stars}</span>
-              </div>
-              <h3 class="font-bold text-sm text-amber-100 group-hover:text-amber-400 transition-colors mt-1 truncate">${escapeHTML(film.title)}</h3>
-              <p class="text-[11px] text-zinc-400">${escapeHTML(film.year || '')} • ${escapeHTML(film.director || 'Unknown')}</p>
-            </div>
-            <p class="text-[10px] text-zinc-400 line-clamp-1 mt-1">${escapeHTML(film.teaser || '')}</p>
-          </div>
-        `;
-        const img = card.querySelector('img');
-        img.onerror = () => { img.onerror = null; img.src = fallback; };
-        container.appendChild(card);
-      });
-    }
-
-    function filterFilms() {
-      const genre = document.getElementById("genre-filter").value;
-      renderFilms(genre);
-    }
-
-    function openModal(film) {
-      const posterSrc = film.poster_path || `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
-      document.getElementById("modal-poster").src = posterSrc;
-      document.getElementById("modal-title").innerText = film.title;
-      document.getElementById("modal-meta").innerText = `${film.year || ''} • Directed by ${film.director || 'Unknown'}`;
-      document.getElementById("modal-genre").innerText = (film.genres || []).join(' / ') || 'Uncategorized';
-      document.getElementById("modal-stars").innerText = renderStars(film.rating);
-      document.getElementById("modal-review").innerText = film.review || 'No review available.';
-
-      const castEl = document.getElementById("modal-cast");
-      if (castEl) castEl.innerText = (film.cast && film.cast.length) ? `Starring ${film.cast.join(', ')}` : '';
-      const lb = document.getElementById("modal-letterboxd");
-      if (lb) {
-        if (film.letterboxd_url) { lb.href = film.letterboxd_url; lb.classList.remove("hidden"); }
-        else { lb.classList.add("hidden"); }
-      }
-
-      document.getElementById("film-modal").classList.remove("hidden");
-    }
-
-    function closeModal() {
-      document.getElementById("film-modal").classList.add("hidden");
-    }
-
-    // --- FORM SUBMISSION HANDLING ---
-    function handleFormSubmit(e) {
-      e.preventDefault();
-      const feedback = document.getElementById("form-feedback");
-      feedback.classList.remove("hidden");
-      e.target.reset();
-      setTimeout(() => feedback.classList.add("hidden"), 4000);
-    }
-
-    // --- DESKTOP-ONLY INTERACTIVE PANEL ZOOM, BLUR & DIRECTIONAL DOCKING ---
+    // --- SHARED FLIP & GEOMETRY ANIMATION HELPERS ---
     const PANEL_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
     const PANEL_DURATION_MS = 420;
     const BACKDROP_DURATION_MS = 380;
@@ -824,6 +746,362 @@
       return { anim, dx, dy, sx, sy };
     }
 
+    // --- FILM REVIEWS RENDER & MODAL ---
+    let currentFilmCard = null;
+    let currentFilmId = null;
+
+    function renderFilms(genre) {
+      const container = document.getElementById("films-grid");
+      container.innerHTML = "";
+
+      const filtered = genre === "all" ? filmReviews : filmReviews.filter(f => (f.genres || []).includes(genre));
+
+      if (filtered.length === 0) {
+        container.innerHTML = '<p class="text-zinc-500 text-xs col-span-2 text-center py-8 font-mono">No reviews available.</p>';
+        return;
+      }
+
+      filtered.forEach((film, index) => {
+        const stars = renderStars(film.rating);
+        const fallback = `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
+        const posterSrc = film.poster_path || fallback;
+        const card = document.createElement("div");
+        card.className = "bg-zinc-800/80 p-3 rounded-xl border border-zinc-700/60 hover:border-amber-500/50 transition-all flex space-x-3 cursor-pointer group";
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
+        card.setAttribute("aria-label", `${film.title || "Film"} review`);
+        const filmIdStr = String(film.id ?? index);
+        card.setAttribute("data-film-id", filmIdStr);
+        if (film.title) card.setAttribute("data-film-title", film.title);
+
+        card.onclick = () => openModal(film, card);
+        card.onkeydown = (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openModal(film, card);
+          }
+        };
+
+        card.innerHTML = `
+          <img src="${escapeHTML(posterSrc)}" class="w-16 h-20 object-cover rounded-md border border-zinc-700 flex-shrink-0">
+          <div class="flex flex-col justify-between overflow-hidden">
+            <div>
+              <div class="flex items-center justify-between">
+                <span class="text-[9px] font-mono px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded">${escapeHTML((film.genres || []).join(' / ') || 'Uncategorized')}</span>
+                <span class="text-amber-400 text-xs tracking-tighter">${stars}</span>
+              </div>
+              <h3 class="font-bold text-sm text-amber-100 group-hover:text-amber-400 transition-colors mt-1 truncate">${escapeHTML(film.title)}</h3>
+              <p class="text-[11px] text-zinc-400">${escapeHTML(film.year || '')} • ${escapeHTML(film.director || 'Unknown')}</p>
+            </div>
+            <p class="text-[10px] text-zinc-400 line-clamp-1 mt-1">${escapeHTML(film.teaser || '')}</p>
+          </div>
+        `;
+        const img = card.querySelector('img');
+        img.onerror = () => { img.onerror = null; img.src = fallback; };
+        container.appendChild(card);
+      });
+    }
+
+    function filterFilms() {
+      const genre = document.getElementById("genre-filter").value;
+      renderFilms(genre);
+    }
+
+    function openModal(film, sourceCard) {
+      if (!film) return;
+
+      const modalEl = document.getElementById("film-modal");
+      const modalCard = document.getElementById("film-modal-card");
+      if (!modalEl) return;
+
+      // Find sourceCard in grid if not passed directly
+      if (!sourceCard && typeof document.querySelector === "function") {
+        if (film.id !== undefined && film.id !== null) {
+          sourceCard = document.querySelector(`[data-film-id="${film.id}"]`);
+        }
+        if (!sourceCard && film.title) {
+          sourceCard = document.querySelector(`[data-film-title="${escapeHTML(film.title)}"]`);
+        }
+      }
+
+      currentFilmCard = sourceCard || null;
+      currentFilmId = film.id ?? null;
+
+      // Capture card position before revealing modal for smooth origin animation
+      const firstRect = sourceCard ? measureElementRect(sourceCard) : null;
+
+      if (modalCard) {
+        cancelElementFlip(modalCard);
+        if (modalCard._closeAnim) {
+          try { modalCard._closeAnim.cancel(); } catch (e) {}
+          modalCard._closeAnim = null;
+        }
+        modalCard._isClosing = false;
+      }
+
+      // Populate Poster
+      const fallback = `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
+      const posterSrc = film.poster_path || fallback;
+      const posterImg = document.getElementById("modal-poster");
+      if (posterImg) {
+        posterImg.onerror = () => { posterImg.onerror = null; posterImg.src = fallback; };
+        posterImg.src = posterSrc;
+        posterImg.alt = film.title || "Poster";
+      }
+
+      // Populate Title
+      const titleEl = document.getElementById("modal-title");
+      if (titleEl) titleEl.innerText = film.title || "Untitled";
+
+      // Populate Meta (Year • Director)
+      const metaEl = document.getElementById("modal-meta");
+      if (metaEl) {
+        const parts = [film.year, film.director ? `Directed by ${film.director}` : ""].filter(Boolean);
+        metaEl.innerText = parts.join(" • ") || "Unknown";
+      }
+
+      // Populate Director specific field
+      const directorEl = document.getElementById("modal-director");
+      if (directorEl) {
+        directorEl.innerText = film.director || "Unknown";
+      }
+
+      // Populate Genre
+      const genreEl = document.getElementById("modal-genre");
+      if (genreEl) {
+        genreEl.innerText = (film.genres || []).join(" / ") || "Uncategorized";
+      }
+
+      // Populate Runtime if available in metadata
+      const runtimeEl = document.getElementById("modal-runtime");
+      if (runtimeEl) {
+        const runtime = film.metadata && film.metadata.runtime;
+        if (runtime) {
+          runtimeEl.innerText = runtime;
+          runtimeEl.classList.remove("hidden");
+        } else {
+          runtimeEl.classList.add("hidden");
+        }
+      }
+
+      // Populate Stars & Rating
+      const starsEl = document.getElementById("modal-stars");
+      if (starsEl) {
+        starsEl.innerText = renderStars(film.rating ?? 0);
+      }
+      const ratingNumEl = document.getElementById("modal-rating-num");
+      if (ratingNumEl) {
+        if (typeof film.rating === "number") {
+          const val = (film.rating / 2).toFixed(film.rating % 2 === 0 ? 0 : 1);
+          ratingNumEl.innerText = `${val} / 5`;
+          ratingNumEl.classList.remove("hidden");
+        } else {
+          ratingNumEl.classList.add("hidden");
+        }
+      }
+
+      // Populate Teaser / Tagline
+      const teaserEl = document.getElementById("modal-teaser");
+      if (teaserEl) {
+        if (film.teaser) {
+          teaserEl.innerText = `“${film.teaser}”`;
+          teaserEl.classList.remove("hidden");
+        } else {
+          teaserEl.classList.add("hidden");
+        }
+      }
+
+      // Populate Review
+      const reviewEl = document.getElementById("modal-review");
+      if (reviewEl) {
+        reviewEl.innerText = film.review || "No review available.";
+      }
+
+      // Populate Cast
+      const castEl = document.getElementById("modal-cast");
+      if (castEl) {
+        castEl.innerText = (film.cast && film.cast.length) ? film.cast.join(", ") : "Not specified";
+      }
+
+      // Populate Letterboxd link
+      const lb = document.getElementById("modal-letterboxd");
+      if (lb) {
+        if (film.letterboxd_url) {
+          lb.href = film.letterboxd_url;
+          lb.classList.remove("hidden");
+        } else {
+          lb.classList.add("hidden");
+        }
+      }
+
+      // Reset scroll position on review reading container and modal card
+      if (typeof document.querySelector === "function") {
+        const reviewScroll = document.querySelector(".film-modal-review-scroll");
+        if (reviewScroll) reviewScroll.scrollTop = 0;
+      }
+      if (modalCard) modalCard.scrollTop = 0;
+
+      // Reveal modal
+      modalEl.classList.remove("hidden");
+      modalEl.classList.add("is-open");
+
+      // Smooth opening animation originating from the clicked film card
+      if (modalCard && firstRect && !prefersReducedMotion() && typeof modalCard.animate === "function") {
+        const lastRect = measureElementRect(modalCard);
+        if (lastRect) {
+          const dx = firstRect.cx - lastRect.cx;
+          const dy = firstRect.cy - lastRect.cy;
+          const sx = Math.max(0.05, firstRect.width / lastRect.width);
+          const sy = Math.max(0.05, firstRect.height / lastRect.height);
+
+          const openAnim = modalCard.animate(
+            [
+              {
+                transformOrigin: "center center",
+                transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+                opacity: 0.85
+              },
+              {
+                transformOrigin: "center center",
+                transform: "translate3d(0, 0, 0) scale(1, 1)",
+                opacity: 1
+              }
+            ],
+            {
+              duration: PANEL_DURATION_MS,
+              easing: PANEL_EASING
+            }
+          );
+          modalCard._flipAnim = openAnim;
+
+          if (typeof modalEl.animate === "function") {
+            modalEl.animate(
+              [
+                { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" },
+                { opacity: 1, backdropFilter: "blur(12px)", webkitBackdropFilter: "blur(12px)" }
+              ],
+              {
+                duration: BACKDROP_DURATION_MS,
+                easing: PANEL_EASING
+              }
+            );
+          }
+        }
+      }
+    }
+
+    function closeModal() {
+      const modalEl = document.getElementById("film-modal");
+      const modalCard = document.getElementById("film-modal-card");
+      if (!modalEl || modalEl.classList.contains("hidden")) return;
+      if (modalCard && modalCard._isClosing) return;
+
+      const finishClose = () => {
+        if (modalCard) {
+          modalCard._isClosing = false;
+          modalCard._flipAnim = null;
+          modalCard._closeAnim = null;
+        }
+        modalEl.classList.add("hidden");
+        modalEl.classList.remove("is-open");
+        currentFilmCard = null;
+        currentFilmId = null;
+      };
+
+      if (!modalCard || prefersReducedMotion() || typeof modalCard.animate !== "function") {
+        finishClose();
+        return;
+      }
+
+      modalCard._isClosing = true;
+      cancelElementFlip(modalCard);
+
+      // Find current live rect of source card in grid (accounting for grid scroll!)
+      let targetCard = currentFilmCard;
+      if (!targetCard || !targetCard.isConnected) {
+        if (currentFilmId !== null && currentFilmId !== undefined && typeof document.querySelector === "function") {
+          targetCard = document.querySelector(`[data-film-id="${currentFilmId}"]`);
+        }
+      }
+      if (targetCard && targetCard.isConnected === false) {
+        targetCard = null;
+      }
+
+      const currRect = measureElementRect(modalCard);
+      const targetRect = targetCard ? measureElementRect(targetCard) : null;
+
+      const isVisibleOnScreen = targetRect &&
+        (targetRect.top + targetRect.height > 0) &&
+        (targetRect.top < (window.innerHeight || document.documentElement.clientHeight)) &&
+        (targetRect.left + targetRect.width > 0) &&
+        (targetRect.left < (window.innerWidth || document.documentElement.clientWidth));
+
+      let keyframes;
+      if (currRect && targetRect && isVisibleOnScreen) {
+        const dx = targetRect.cx - currRect.cx;
+        const dy = targetRect.cy - currRect.cy;
+        const sx = Math.max(0.05, targetRect.width / currRect.width);
+        const sy = Math.max(0.05, targetRect.height / currRect.height);
+        keyframes = [
+          {
+            transformOrigin: "center center",
+            transform: "translate3d(0, 0, 0) scale(1, 1)",
+            opacity: 1
+          },
+          {
+            transformOrigin: "center center",
+            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+            opacity: 0.1
+          }
+        ];
+      } else {
+        keyframes = [
+          {
+            transformOrigin: "center center",
+            transform: "translate3d(0, 0, 0) scale(1, 1)",
+            opacity: 1
+          },
+          {
+            transformOrigin: "center center",
+            transform: "translate3d(0, 16px, 0) scale(0.95)",
+            opacity: 0
+          }
+        ];
+      }
+
+      const closeAnim = modalCard.animate(keyframes, {
+        duration: 340,
+        easing: PANEL_EASING
+      });
+      modalCard._closeAnim = closeAnim;
+
+      if (typeof modalEl.animate === "function") {
+        modalEl.animate(
+          [
+            { opacity: 1, backdropFilter: "blur(12px)", webkitBackdropFilter: "blur(12px)" },
+            { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" }
+          ],
+          {
+            duration: 300,
+            easing: PANEL_EASING
+          }
+        );
+      }
+
+      closeAnim.onfinish = finishClose;
+      closeAnim.oncancel = finishClose;
+    }
+
+    // --- FORM SUBMISSION HANDLING ---
+    function handleFormSubmit(e) {
+      e.preventDefault();
+      const feedback = document.getElementById("form-feedback");
+      feedback.classList.remove("hidden");
+      e.target.reset();
+      setTimeout(() => feedback.classList.add("hidden"), 4000);
+    }
+
+    // --- DESKTOP-ONLY INTERACTIVE PANEL ZOOM, BLUR & DIRECTIONAL DOCKING ---
     function animateBackdrop(show, skipAnimation = false) {
       const backdrop = document.getElementById("panel-zoom-backdrop");
       if (!backdrop) return;
@@ -1110,6 +1388,16 @@
           closeZoomedPanel();
         }
       });
+
+      // Backdrop click outside film card closes film modal
+      const filmModal = document.getElementById("film-modal");
+      if (filmModal) {
+        filmModal.addEventListener("click", (e) => {
+          if (e.target === filmModal) {
+            closeModal();
+          }
+        });
+      }
 
       // Safely exit zoom mode if viewport changes from desktop to mobile/narrow
       const desktopMediaQuery = window.matchMedia("(min-width: 1024px)");
