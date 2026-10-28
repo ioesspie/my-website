@@ -816,16 +816,16 @@
       const filtered = genre === "all" ? filmReviews : filmReviews.filter(f => (f.genres || []).includes(genre));
 
       if (filtered.length === 0) {
-        container.innerHTML = '<p class="text-zinc-500 text-xs col-span-2 text-center py-8 font-mono">No reviews available.</p>';
+        container.innerHTML = '<p class="text-zinc-500 text-xs col-span-full text-center py-8 font-mono">No reviews available.</p>';
         return;
       }
 
       filtered.forEach((film, index) => {
         const stars = renderStars(film.rating);
-        const fallback = `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
+        const fallback = `https://placehold.co/300x420/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
         const posterSrc = film.poster_path || fallback;
         const card = document.createElement("div");
-        card.className = "bg-zinc-800/80 p-3 rounded-xl border border-zinc-700/60 hover:border-amber-500/50 transition-all flex space-x-3 cursor-pointer group";
+        card.className = "bg-zinc-800/80 p-4 sm:p-5 rounded-2xl border border-zinc-700/60 hover:border-amber-500/50 transition-all flex space-x-4 sm:space-x-5 cursor-pointer group min-h-[210px] sm:min-h-[224px]";
         card.setAttribute("role", "button");
         card.setAttribute("tabindex", "0");
         card.setAttribute("aria-label", `${film.title || "Film"} review`);
@@ -842,17 +842,17 @@
         };
 
         card.innerHTML = `
-          <img src="${escapeHTML(posterSrc)}" class="w-16 h-20 object-cover rounded-md border border-zinc-700 flex-shrink-0">
-          <div class="flex flex-col justify-between overflow-hidden">
+          <img src="${escapeHTML(posterSrc)}" alt="${escapeHTML(film.title || 'Film')} poster" class="w-28 sm:w-36 h-40 sm:h-48 object-cover rounded-xl border border-zinc-700/80 flex-shrink-0 shadow-md">
+          <div class="flex-1 min-w-0 flex flex-col justify-between py-0.5">
             <div>
-              <div class="flex items-center justify-between">
-                <span class="text-[9px] font-mono px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded">${escapeHTML((film.genres || []).join(' / ') || 'Uncategorized')}</span>
-                <span class="text-amber-400 text-xs tracking-tighter">${stars}</span>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] sm:text-xs font-mono px-2 sm:px-2.5 py-0.5 sm:py-1 bg-amber-500/20 text-amber-300 rounded-md border border-amber-500/30 truncate">${escapeHTML((film.genres || []).join(' / ') || 'Uncategorized')}</span>
+                <span class="text-amber-400 text-sm sm:text-base tracking-tight flex-shrink-0" title="${film.rating ? (film.rating / 2) + ' stars' : ''}">${stars}</span>
               </div>
-              <h3 class="font-bold text-sm text-amber-100 group-hover:text-amber-400 transition-colors mt-1 truncate">${escapeHTML(film.title)}</h3>
-              <p class="text-[11px] text-zinc-400">${escapeHTML(film.year || '')} • ${escapeHTML(film.director || 'Unknown')}</p>
+              <h3 class="font-bold text-base sm:text-xl text-amber-100 group-hover:text-amber-400 transition-colors mt-2 leading-snug line-clamp-1">${escapeHTML(film.title)}</h3>
+              <p class="text-xs sm:text-sm text-zinc-400 mt-1">${escapeHTML(film.year || '')}${film.year && film.director ? ' • ' : ''}${escapeHTML(film.director || (film.year ? '' : 'Unknown'))}</p>
             </div>
-            <p class="text-[10px] text-zinc-400 line-clamp-1 mt-1">${escapeHTML(film.teaser || '')}</p>
+            <p class="text-xs sm:text-sm text-zinc-300/85 line-clamp-2 sm:line-clamp-3 mt-2 sm:mt-3 leading-relaxed">${escapeHTML(film.teaser || '')}</p>
           </div>
         `;
         const img = card.querySelector('img');
