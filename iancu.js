@@ -822,6 +822,14 @@
 
       filtered.forEach((film, index) => {
         const stars = renderStars(film.rating);
+        let ratingText = "";
+        if (typeof film.rating === "number") {
+          const val = (film.rating / 2).toFixed(film.rating % 2 === 0 ? 0 : 1);
+          ratingText = `${val} / 5`;
+        } else if (typeof film.stars === "number") {
+          const val = film.stars.toFixed(film.stars % 1 === 0 ? 0 : 1);
+          ratingText = `${val} / 5`;
+        }
         const fallback = `https://placehold.co/300x420/2a1a15/e5dada?text=${encodeURIComponent(film.title)}`;
         const posterSrc = film.poster_path || fallback;
         const card = document.createElement("div");
@@ -843,16 +851,21 @@
 
         card.innerHTML = `
           <img src="${escapeHTML(posterSrc)}" alt="${escapeHTML(film.title || 'Film')} poster" class="w-28 sm:w-36 h-40 sm:h-48 object-cover rounded-xl border border-zinc-700/80 flex-shrink-0 shadow-md">
-          <div class="flex-1 min-w-0 flex flex-col justify-between py-0.5">
-            <div>
+          <div class="flex-1 min-w-0 flex flex-col py-0.5">
+            <div class="flex-shrink-0">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] sm:text-xs font-mono px-2 sm:px-2.5 py-0.5 sm:py-1 bg-amber-500/20 text-amber-300 rounded-md border border-amber-500/30 truncate">${escapeHTML((film.genres || []).join(' / ') || 'Uncategorized')}</span>
-                <span class="text-amber-400 text-sm sm:text-base tracking-tight flex-shrink-0" title="${film.rating ? (film.rating / 2) + ' stars' : ''}">${stars}</span>
+                <div class="flex items-center gap-2 flex-shrink-0">
+                  <span class="text-amber-400 text-sm sm:text-base tracking-tight" title="${ratingText ? ratingText + ' stars' : ''}">${stars}</span>
+                  ${ratingText ? `<span class="text-xs font-mono text-amber-300/80 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 flex-shrink-0 whitespace-nowrap leading-tight">${ratingText}</span>` : ''}
+                </div>
               </div>
               <h3 class="font-bold text-base sm:text-xl text-amber-100 group-hover:text-amber-400 transition-colors mt-2 leading-snug line-clamp-1">${escapeHTML(film.title)}</h3>
               <p class="text-xs sm:text-sm text-zinc-400 mt-1">${escapeHTML(film.year || '')}${film.year && film.director ? ' • ' : ''}${escapeHTML(film.director || (film.year ? '' : 'Unknown'))}</p>
             </div>
-            <p class="text-xs sm:text-sm text-zinc-300/85 line-clamp-2 sm:line-clamp-3 mt-2 sm:mt-3 leading-relaxed">${escapeHTML(film.teaser || '')}</p>
+            <div class="flex-1 min-w-0 flex flex-col justify-center py-1 overflow-hidden">
+              <p class="text-xs sm:text-sm text-zinc-300/85 line-clamp-3 sm:line-clamp-4 leading-relaxed">${escapeHTML(film.teaser || '')}</p>
+            </div>
           </div>
         `;
         const img = card.querySelector('img');
