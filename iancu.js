@@ -70,6 +70,7 @@
       setupDragAndDrop();
       updateVolumeUI();
       setupPanelZoomAndDocking();
+      setupBubbleHeightSync();
     };
 
     function initAudio() {
@@ -272,6 +273,7 @@
                     textContainer.classList.remove('text-center');
                     textContainer.classList.add('text-left');
                   }
+                  syncBubbleHeights();
                 };
                 coverImg.onerror = function() {
                   // Fallback: hide container without layout shift or broken icon
@@ -280,6 +282,7 @@
                     textContainer.classList.remove('text-left');
                     textContainer.classList.add('text-center');
                   }
+                  syncBubbleHeights();
                 };
                 coverImg.src = track.album_art_path;
               } else {
@@ -288,10 +291,14 @@
                   textContainer.classList.remove('text-left');
                   textContainer.classList.add('text-center');
                 }
+                syncBubbleHeights();
               }
             }
 
-            if (infoEl) infoEl.classList.remove('hidden');
+            if (infoEl) {
+              infoEl.classList.remove('hidden');
+              syncBubbleHeights();
+            }
           }
         }
       } catch (err) {
@@ -1427,6 +1434,8 @@
         runFlipAnimation(activePanelEl, activeFirstRect, activeLastRect, { zIndex: 40 });
         runFlipAnimation(otherPanelEl, otherFirstRect, otherLastRect, { zIndex: 36 });
       }
+
+      syncBubbleHeights();
     }
 
     function dockZoomedPanel(direction) {
@@ -1500,4 +1509,41 @@
         desktopMediaQuery.addListener(handleViewportChange);
       }
       window.addEventListener("resize", handleViewportChange);
+    }
+
+    // --- BUBBLE HEIGHT HARMONIZATION (Desktop >= 1024px) ---
+    function syncBubbleHeights() {
+      const turntablePanel = document.getElementById("panel-turntable");
+      const infoPanel = document.getElementById("panel-info");
+      if (!turntablePanel || !infoPanel) return;
+
+      // Do not overwrite reference height while either panel is actively zoomed
+      if (turntablePanel.classList.contains("is-panel-zoomed") || infoPanel.classList.contains("is-panel-zoomed")) {
+        return;
+      }
+
+      if (window.innerWidth >= 1024) {
+        const turntableHeight = Math.round(turntablePanel.getBoundingClientRect().height);
+        if (turntableHeight > 0) {
+          document.documentElement.style.setProperty("--turntable-height", `${turntableHeight}px`);
+        }
+      } else {
+        document.documentElement.style.removeProperty("--turntable-height");
+      }
+    }
+
+    function setupBubbleHeightSync() {
+      const turntablePanel = document.getElementById("panel-turntable");
+      if (!turntablePanel) return;
+
+      syncBubbleHeights();
+
+      if (typeof window.ResizeObserver === "function") {
+        const observer = new ResizeObserver(() => {
+          syncBubbleHeights();
+        });
+        observer.observe(turntablePanel);
+      }
+
+      window.addEventListener("resize", syncBubbleHeights);
     }

@@ -1,4 +1,8 @@
-body {
+:root {
+      --turntable-height: 642px;
+    }
+
+    body {
       font-family: 'Outfit', sans-serif;
       background: radial-gradient(circle at center, #231917 0%, #0d0908 100%);
       color: #e5dada;
@@ -288,6 +292,34 @@ body {
       }
       .dashboard-slot[data-slot-side="right"] {
         order: 2;
+      }
+
+      /* Symmetrical Panel Heights: Right-side bubble matches left bubble's outer height */
+      #panel-info:not(.is-panel-zoomed) {
+        height: var(--turntable-height, 642px);
+        min-height: var(--turntable-height, 642px);
+        max-height: var(--turntable-height, 642px);
+      }
+
+      /* Allow scrollable content pages to take the remaining height cleanly */
+      #panel-info:not(.is-panel-zoomed) #page-films:not(.hidden),
+      #panel-info:not(.is-panel-zoomed) #page-projects:not(.hidden) {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0%;
+        min-height: 0;
+      }
+
+      #panel-info:not(.is-panel-zoomed) #films-grid {
+        flex: 1 1 0%;
+        min-height: 0;
+        max-height: none;
+      }
+
+      #panel-info:not(.is-panel-zoomed) #projects-grid {
+        flex: 1 1 0%;
+        min-height: 0;
+        max-height: none;
       }
 
       /* Top-bar spacing so expand & close buttons never overlap panel labels/badges */
