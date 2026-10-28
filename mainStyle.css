@@ -554,20 +554,25 @@ body {
         0 0 0 1px rgba(245, 158, 11, 0.28);
     }
 
-    /* Mobile Layout (< 768px): Top section (poster + key info) with full-width review below */
+    /* Mobile Layout (< 768px): Top section (poster + title) with full metadata and review below */
     @media (max-width: 767.98px) {
       .film-modal-card {
         display: grid;
-        grid-template-columns: 110px minmax(0, 1fr);
+        grid-template-columns: 100px minmax(0, 1fr);
         grid-template-areas:
           "poster header"
-          "review review"
-          "meta   meta";
+          "meta   meta"
+          "review review";
         column-gap: 1rem;
-        row-gap: 0.9rem;
+        row-gap: 0.85rem;
         max-height: 90vh;
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
+      }
+
+      .film-modal-col-left,
+      .film-modal-col-right {
+        display: contents;
       }
 
       .film-modal-poster-col {
@@ -578,12 +583,16 @@ body {
         grid-area: header;
       }
 
-      .film-modal-review-col {
-        grid-area: review;
-      }
-
       .film-modal-meta-col {
         grid-area: meta;
+        border-top: 1px solid rgba(120, 53, 15, 0.35);
+        padding-top: 0.75rem;
+      }
+
+      .film-modal-review-col {
+        grid-area: review;
+        border-top: 1px solid rgba(120, 53, 15, 0.35);
+        padding-top: 0.75rem;
       }
 
       .film-modal-review-scroll {
@@ -596,52 +605,87 @@ body {
       }
     }
 
-    /* Desktop Layout (>= 768px): Spacious Two-Column Experience */
+    /* Desktop Layout (>= 768px): Spacious Two-Column Experience with Maximized Review Space */
     @media (min-width: 768px) {
       .film-modal-card {
-        display: grid;
-        grid-template-columns: 260px minmax(0, 1fr);
-        grid-template-rows: auto minmax(0, 1fr);
-        grid-template-areas:
-          "poster header"
-          "meta   review";
-        column-gap: 2rem;
-        row-gap: 1.25rem;
-        height: 620px;
-        max-height: 85vh;
+        display: flex;
+        flex-direction: row;
+        gap: 2rem;
+        height: 640px;
+        max-height: 86vh;
         overflow: hidden;
       }
 
       @media (min-width: 1024px) {
         .film-modal-card {
-          grid-template-columns: 280px minmax(0, 1fr);
-          height: 660px;
+          height: 680px;
+          gap: 2.5rem;
+        }
+      }
+
+      /* Left Column: Poster & Neatly Organized Metadata */
+      .film-modal-col-left {
+        display: flex;
+        flex-direction: column;
+        width: 240px;
+        min-width: 240px;
+        max-width: 240px;
+        height: 100%;
+        overflow: hidden;
+      }
+
+      @media (min-width: 1024px) {
+        .film-modal-col-left {
+          width: 260px;
+          min-width: 260px;
+          max-width: 260px;
         }
       }
 
       .film-modal-poster-col {
-        grid-area: poster;
+        flex-shrink: 0;
       }
 
       .film-modal-meta-col {
-        grid-area: meta;
+        flex: 1;
+        min-height: 0;
         overflow-y: auto;
         padding-right: 0.5rem;
+        margin-top: 0.85rem;
+      }
+
+      /* Right Column: Title & Hero Review */
+      .film-modal-col-right {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        min-height: 0;
       }
 
       .film-modal-header-col {
-        grid-area: header;
+        flex-shrink: 0;
+        padding-bottom: 0.5rem;
+        margin-bottom: 0.5rem;
+        border-bottom: 1px solid rgba(120, 53, 15, 0.35);
       }
 
       .film-modal-review-col {
-        grid-area: review;
+        display: flex;
+        flex-direction: column;
+        flex: 1;
         min-height: 0;
+        height: 100%;
         overflow: hidden;
       }
 
       .film-modal-review-scroll {
-        overflow-y: auto;
+        flex: 1;
+        min-height: 0;
         height: 100%;
+        overflow-y: auto;
+        padding-right: 0.75rem;
       }
 
       #modal-review {
@@ -656,7 +700,9 @@ body {
       .panel-expand-btn,
       .panel-close-btn,
       .panel-dock-btn,
-      .film-modal-card {
+      .film-modal-card,
+      #film-modal {
         transition: none !important;
+        animation: none !important;
       }
     }

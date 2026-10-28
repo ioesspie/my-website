@@ -558,55 +558,89 @@
         <i class="fa-solid fa-xmark text-sm sm:text-base"></i>
       </button>
 
-      <!-- Poster Column -->
-      <div id="modal-poster-col" class="film-modal-poster-col flex justify-center md:justify-start">
-        <div class="w-full max-w-[110px] sm:max-w-[130px] md:max-w-[260px] aspect-[2/3] rounded-xl overflow-hidden border border-zinc-700/80 shadow-2xl bg-zinc-900 flex-shrink-0">
-          <img id="modal-poster" src="" alt="Poster" class="w-full h-full object-cover">
-        </div>
-      </div>
-
-      <!-- Header Column (Title, Director, Genre, Stars, Letterboxd) -->
-      <div id="modal-header-col" class="film-modal-header-col min-w-0 pr-8 md:pr-10">
-        <div class="flex items-center gap-2 flex-wrap mb-1">
-          <span id="modal-genre" class="text-[10px] font-mono px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded border border-amber-500/30">GENRE</span>
-          <span id="modal-runtime" class="hidden text-[10px] font-mono px-2 py-0.5 bg-zinc-800 text-zinc-400 rounded border border-zinc-700"></span>
-        </div>
-        <h3 id="modal-title" class="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-bold font-retro text-amber-100 tracking-wide leading-tight">Film Title</h3>
-        <p id="modal-meta" class="text-xs sm:text-sm text-zinc-400 mt-1 font-mono">Year • Director</p>
-        <div class="flex items-center gap-2 mt-2">
-          <div id="modal-stars" class="text-amber-400 text-sm tracking-wider"></div>
-          <span id="modal-rating-num" class="hidden text-xs font-mono text-amber-300/80 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20"></span>
-        </div>
-        <p id="modal-teaser" class="hidden text-xs sm:text-sm text-amber-200/70 italic mt-2.5 border-l-2 border-amber-500/40 pl-2.5 line-clamp-2 md:line-clamp-none"></p>
-        <div class="mt-2.5">
-          <a id="modal-letterboxd" href="#" target="_blank" rel="noopener noreferrer" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-800/80 border border-amber-900/40 hover:border-amber-500/50 text-xs font-mono text-amber-400 hover:text-amber-300 transition-colors shadow-sm"><i class="fa-brands fa-letterboxd text-sm"></i>View on Letterboxd</a>
-        </div>
-      </div>
-
-      <!-- Metadata Column (Detailed Cast & Credits) -->
-      <div id="modal-meta-col" class="film-modal-meta-col pt-3 md:pt-0 border-t md:border-t-0 border-zinc-800/80">
-        <div class="space-y-3 text-xs">
-          <div id="modal-cast-section">
-            <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Cast</span>
-            <p id="modal-cast" class="text-xs text-zinc-300 leading-snug"></p>
-          </div>
-          <div id="modal-director-section" class="hidden md:block">
-            <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Direction & Production</span>
-            <p id="modal-director" class="text-xs text-zinc-300"></p>
+      <!-- LEFT COLUMN: POSTER & METADATA -->
+      <div id="modal-col-left" class="film-modal-col-left">
+        <!-- Poster Column -->
+        <div id="modal-poster-col" class="film-modal-poster-col flex justify-center md:justify-start">
+          <div class="w-full max-w-[100px] sm:max-w-[120px] md:max-w-[220px] lg:max-w-[240px] aspect-[2/3] rounded-xl overflow-hidden border border-zinc-700/80 shadow-2xl bg-zinc-900 flex-shrink-0">
+            <img id="modal-poster" src="" alt="Poster" class="w-full h-full object-cover">
           </div>
         </div>
+
+        <!-- Metadata Column (Rating, Genre, Director, Cast & Letterboxd) -->
+        <div id="modal-meta-col" class="film-modal-meta-col">
+          <div class="space-y-3 text-xs">
+            <!-- Rating & Stars -->
+            <div id="modal-rating-section">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Rating</span>
+              <div class="flex items-center gap-2 flex-wrap">
+                <div id="modal-stars" class="text-amber-400 text-sm tracking-wider"></div>
+                <span id="modal-rating-num" class="hidden text-xs font-mono text-amber-300/80 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20"></span>
+              </div>
+            </div>
+
+            <!-- Genre & Runtime -->
+            <div id="modal-genre-section">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Genre</span>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="modal-genre" class="text-[10px] font-mono px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded border border-amber-500/30">GENRE</span>
+                <span id="modal-runtime" class="hidden text-[10px] font-mono px-2 py-0.5 bg-zinc-800 text-zinc-400 rounded border border-zinc-700"></span>
+              </div>
+            </div>
+
+            <!-- Director -->
+            <div id="modal-director-section">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Director</span>
+              <p id="modal-director" class="text-xs text-zinc-300 leading-snug"></p>
+            </div>
+
+            <!-- Cast Section (Limited to 3 by default with toggle) -->
+            <div id="modal-cast-section">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-amber-500/70 block mb-0.5">Cast</span>
+              <div id="modal-cast-container">
+                <p id="modal-cast" class="text-xs text-zinc-300 leading-snug"></p>
+              </div>
+              <button
+                id="modal-cast-toggle"
+                type="button"
+                onclick="toggleCastExpanded(event)"
+                class="hidden text-[11px] font-mono text-amber-400 hover:text-amber-300 mt-1 cursor-pointer transition-colors underline underline-offset-2">
+                + View more
+              </button>
+            </div>
+
+            <!-- Letterboxd Link (Relocated to left column) -->
+            <div id="modal-letterboxd-wrap" class="pt-1">
+              <a
+                id="modal-letterboxd"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-amber-900/60 hover:border-amber-500/70 text-xs font-mono text-amber-400 hover:text-amber-300 transition-colors shadow-sm focus:outline-none focus:ring-1 focus:ring-amber-500/60">
+                <i class="fa-brands fa-letterboxd text-sm text-[#00E054]"></i>
+                <span>View on Letterboxd</span>
+                <i class="fa-solid fa-arrow-up-right-from-square text-[9px] opacity-70 ml-0.5"></i>
+              </a>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <!-- Review Column (Full Critical Review) -->
-      <div id="modal-review-col" class="film-modal-review-col flex flex-col min-h-0 pt-3 md:pt-0 border-t md:border-t-0 border-zinc-800/80">
-        <div class="flex items-center gap-2 mb-2 select-none flex-shrink-0">
-          <i class="fa-solid fa-compact-disc text-amber-500 text-xs"></i>
-          <h4 class="text-xs font-mono text-amber-400 uppercase tracking-widest font-semibold">Hi-Fi Critical Review</h4>
+      <!-- RIGHT COLUMN: TITLE & FULL REVIEW (Maximized vertical space) -->
+      <div id="modal-col-right" class="film-modal-col-right">
+        <!-- Title & Subtitle Header -->
+        <div id="modal-header-col" class="film-modal-header-col pr-8 md:pr-10">
+          <h3 id="modal-title" class="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-bold font-retro text-amber-100 tracking-wide leading-tight">Film Title</h3>
+          <p id="modal-meta" class="text-xs sm:text-sm text-zinc-400 mt-1 font-mono">Year • Director</p>
         </div>
-        <div class="film-modal-review-scroll flex-1 overflow-y-auto pr-2 md:pr-4">
-          <p id="modal-review" class="text-sm sm:text-base text-zinc-200/90 leading-relaxed whitespace-pre-line space-y-4">
-            Review text here...
-          </p>
+
+        <!-- Full Review Container (Maximized vertical reading space, no redundant header/teaser) -->
+        <div id="modal-review-col" class="film-modal-review-col">
+          <div class="film-modal-review-scroll">
+            <p id="modal-review" class="text-sm sm:text-base text-zinc-200/95 leading-relaxed whitespace-pre-line">
+              Review text here...
+            </p>
+          </div>
         </div>
       </div>
 

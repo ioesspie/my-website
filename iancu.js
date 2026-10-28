@@ -749,6 +749,65 @@
     // --- FILM REVIEWS RENDER & MODAL ---
     let currentFilmCard = null;
     let currentFilmId = null;
+    let currentFilmCast = [];
+    let isCastExpanded = false;
+
+    function updateCastDisplay() {
+      const castEl = document.getElementById("modal-cast");
+      const toggleBtn = document.getElementById("modal-cast-toggle");
+      const castContainer = document.getElementById("modal-cast-container");
+      if (!castEl) return;
+
+      const cast = currentFilmCast || [];
+      if (cast.length === 0) {
+        castEl.innerText = "Not specified";
+        if (toggleBtn) toggleBtn.classList.add("hidden");
+        if (castContainer) castContainer.classList.remove("max-h-28", "overflow-y-auto", "pr-1");
+        return;
+      }
+
+      if (cast.length <= 3) {
+        castEl.innerText = cast.join(", ");
+        if (toggleBtn) toggleBtn.classList.add("hidden");
+        if (castContainer) castContainer.classList.remove("max-h-28", "overflow-y-auto", "pr-1");
+        return;
+      }
+
+      // More than 3 actors
+      if (toggleBtn) toggleBtn.classList.remove("hidden");
+
+      if (isCastExpanded) {
+        castEl.innerText = cast.join(", ");
+        if (castContainer) {
+          castContainer.classList.add("max-h-28", "overflow-y-auto", "pr-1");
+        }
+        if (toggleBtn) {
+          toggleBtn.innerHTML = '<i class="fa-solid fa-chevron-up text-[9px] mr-1"></i>View less';
+          toggleBtn.setAttribute("aria-expanded", "true");
+        }
+      } else {
+        castEl.innerText = cast.slice(0, 3).join(", ");
+        if (castContainer) {
+          castContainer.classList.remove("max-h-28", "overflow-y-auto", "pr-1");
+        }
+        if (toggleBtn) {
+          toggleBtn.innerText = `+${cast.length - 3} more`;
+          toggleBtn.setAttribute("aria-expanded", "false");
+        }
+      }
+    }
+
+    function toggleCastExpanded(e) {
+      if (e) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+      }
+      isCastExpanded = !isCastExpanded;
+      updateCastDisplay();
+    }
+    if (typeof window !== "undefined") {
+      window.toggleCastExpanded = toggleCastExpanded;
+    }
 
     function renderFilms(genre) {
       const container = document.getElementById("films-grid");
@@ -900,30 +959,18 @@
         }
       }
 
-      // Populate Teaser / Tagline
-      const teaserEl = document.getElementById("modal-teaser");
-      if (teaserEl) {
-        if (film.teaser) {
-          teaserEl.innerText = `“${film.teaser}”`;
-          teaserEl.classList.remove("hidden");
-        } else {
-          teaserEl.classList.add("hidden");
-        }
-      }
-
       // Populate Review
       const reviewEl = document.getElementById("modal-review");
       if (reviewEl) {
         reviewEl.innerText = film.review || "No review available.";
       }
 
-      // Populate Cast
-      const castEl = document.getElementById("modal-cast");
-      if (castEl) {
-        castEl.innerText = (film.cast && film.cast.length) ? film.cast.join(", ") : "Not specified";
-      }
+      // Populate Cast (limited to 3 by default with toggle)
+      currentFilmCast = Array.isArray(film.cast) ? film.cast.filter(Boolean) : [];
+      isCastExpanded = false;
+      updateCastDisplay();
 
-      // Populate Letterboxd link
+      // Populate Letterboxd link (in left column)
       const lb = document.getElementById("modal-letterboxd");
       if (lb) {
         if (film.letterboxd_url) {
@@ -959,7 +1006,7 @@
               {
                 transformOrigin: "center center",
                 transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
-                opacity: 0.85
+                opacity: 0.2
               },
               {
                 transformOrigin: "center center",
@@ -969,22 +1016,25 @@
             ],
             {
               duration: PANEL_DURATION_MS,
-              easing: PANEL_EASING
+              easing: PANEL_EASING,
+              fill: "forwards"
             }
           );
           modalCard._flipAnim = openAnim;
 
           if (typeof modalEl.animate === "function") {
-            modalEl.animate(
+            const backdropAnim = modalEl.animate(
               [
-                { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" },
-                { opacity: 1, backdropFilter: "blur(12px)", webkitBackdropFilter: "blur(12px)" }
+                { opacity: 0 },
+                { opacity: 1 }
               ],
               {
-                duration: BACKDROP_DURATION_MS,
-                easing: PANEL_EASING
+                duration: PANEL_DURATION_MS,
+                easing: PANEL_EASING,
+                fill: "forwards"
               }
             );
+            modalEl._backdropAnim = backdropAnim;
           }
         }
       }
@@ -999,13 +1049,25 @@
       const finishClose = () => {
         if (modalCard) {
           modalCard._isClosing = false;
-          modalCard._flipAnim = null;
-          modalCard._closeAnim = null;
+          if (modalCard._closeAnim) {
+            try { modalCard._closeAnim.cancel(); } catch (e) {}
+            modalCard._closeAnim = null;
+          }
+          if (modalCard._flipAnim) {
+            try { modalCard._flipAnim.cancel(); } catch (e) {}
+            modalCard._flipAnim = null;
+          }
+        }
+        if (modalEl._backdropAnim) {
+          try { modalEl._backdropAnim.cancel(); } catch (e) {}
+          modalEl._backdropAnim = null;
         }
         modalEl.classList.add("hidden");
         modalEl.classList.remove("is-open");
         currentFilmCard = null;
         currentFilmId = null;
+        isCastExpanded = false;
+        currentFilmCast = [];
       };
 
       if (!modalCard || prefersReducedMotion() || typeof modalCard.animate !== "function") {
@@ -1014,7 +1076,16 @@
       }
 
       modalCard._isClosing = true;
-      cancelElementFlip(modalCard);
+
+      // Cancel any ongoing animations on card or backdrop
+      if (modalCard._flipAnim) {
+        try { modalCard._flipAnim.cancel(); } catch (e) {}
+        modalCard._flipAnim = null;
+      }
+      if (modalEl._backdropAnim) {
+        try { modalEl._backdropAnim.cancel(); } catch (e) {}
+        modalEl._backdropAnim = null;
+      }
 
       // Find current live rect of source card in grid (accounting for grid scroll!)
       let targetCard = currentFilmCard;
@@ -1051,7 +1122,7 @@
           {
             transformOrigin: "center center",
             transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
-            opacity: 0.1
+            opacity: 0
           }
         ];
       } else {
@@ -1063,29 +1134,32 @@
           },
           {
             transformOrigin: "center center",
-            transform: "translate3d(0, 16px, 0) scale(0.95)",
+            transform: "translate3d(0, 16px, 0) scale(0.96)",
             opacity: 0
           }
         ];
       }
 
       const closeAnim = modalCard.animate(keyframes, {
-        duration: 340,
-        easing: PANEL_EASING
+        duration: PANEL_DURATION_MS,
+        easing: PANEL_EASING,
+        fill: "forwards"
       });
       modalCard._closeAnim = closeAnim;
 
       if (typeof modalEl.animate === "function") {
-        modalEl.animate(
+        const backdropAnim = modalEl.animate(
           [
-            { opacity: 1, backdropFilter: "blur(12px)", webkitBackdropFilter: "blur(12px)" },
-            { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" }
+            { opacity: 1 },
+            { opacity: 0 }
           ],
           {
-            duration: 300,
-            easing: PANEL_EASING
+            duration: PANEL_DURATION_MS,
+            easing: PANEL_EASING,
+            fill: "forwards"
           }
         );
+        modalEl._backdropAnim = backdropAnim;
       }
 
       closeAnim.onfinish = finishClose;
