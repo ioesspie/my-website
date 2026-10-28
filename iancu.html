@@ -23,20 +23,48 @@
   </header>
 
   <!-- MAIN DASHBOARD: TURNTABLE + PLAYER CONTENT -->
-  <main class="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-start my-auto">
+  <main id="dashboard-main" class="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-start my-auto">
 
     <!-- LEFT COLUMN: INTERACTIVE TURNTABLE (5 cols) -->
-    <section class="lg:col-span-5 flex flex-col items-center">
-      <div class="wood-chassis rounded-3xl p-6 w-full max-w-md relative select-none">
-        
-        <!-- Turntable Top Details -->
-        <div class="flex justify-between items-center mb-4 text-xs font-mono text-amber-400/60 tracking-wider uppercase">
-          <span>MODEL: STEREO-33 RPM</span>
-          <div class="flex items-center space-x-2">
-            <span class="w-2 h-2 rounded-full bg-red-600 animate-pulse inline-block" id="power-led"></span>
-            <span id="status-text" class="text-amber-300">STOPPED</span>
+    <section id="turntable-slot" data-panel-slot="turntable" data-slot-side="left" class="dashboard-slot lg:col-span-5 flex flex-col items-center">
+      <div id="zoom-frame-turntable" class="panel-zoom-frame w-full flex flex-col items-center">
+        <div id="panel-turntable" data-panel="turntable" class="zoomable-panel wood-chassis rounded-3xl p-6 w-full max-w-md relative select-none">
+
+          <!-- Desktop Expand Button (Upper-Left) -->
+          <button
+            type="button"
+            id="expand-btn-turntable"
+            onclick="zoomPanel('turntable')"
+            aria-label="Expand turntable panel"
+            title="Expand panel"
+            class="panel-expand-btn hidden lg:inline-flex items-center justify-center">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="3 6.5 3 3 6.5 3"></polyline>
+              <line x1="3" y1="3" x2="6.5" y2="6.5"></line>
+              <polyline points="13 9.5 13 13 9.5 13"></polyline>
+              <line x1="13" y1="13" x2="9.5" y2="9.5"></line>
+            </svg>
+          </button>
+
+          <!-- Desktop Close (X) Button (Upper-Right when zoomed) -->
+          <button
+            type="button"
+            id="close-zoom-turntable"
+            onclick="closeZoomedPanel()"
+            aria-label="Close zoomed turntable panel"
+            title="Close (Esc)"
+            class="panel-close-btn hidden items-center justify-center">
+            <i class="fa-solid fa-xmark text-sm" aria-hidden="true"></i>
+          </button>
+          
+          <!-- Turntable Top Details -->
+          <div class="panel-top-bar flex justify-between items-center mb-4 text-xs font-mono text-amber-400/60 tracking-wider uppercase">
+            <span>MODEL: STEREO-33 RPM</span>
+            <div class="flex items-center space-x-2">
+              <span class="w-2 h-2 rounded-full bg-red-600 animate-pulse inline-block" id="power-led"></span>
+              <span id="status-text" class="text-amber-300">STOPPED</span>
+            </div>
           </div>
-        </div>
 
         <!-- Main Turntable Display & Mixer Fader Area -->
         <div class="flex items-stretch gap-2.5 sm:gap-3 w-full">
@@ -191,24 +219,78 @@
         </div>
         <audio id="music-player" preload="auto"></audio>
 
+        </div>
+
+        <!-- Directional Docking Controls (Displayed beneath zoomed panel on desktop) -->
+        <div id="dock-controls-turntable" class="panel-dock-controls hidden" role="group" aria-label="Dock turntable panel">
+          <button
+            type="button"
+            onclick="dockZoomedPanel('left')"
+            data-dock-direction="left"
+            aria-label="Dock panel to the left"
+            title="Dock to left side"
+            class="panel-dock-btn">
+            <span class="panel-dock-arrow" aria-hidden="true">←</span>
+            <span class="panel-dock-label">Dock Left</span>
+          </button>
+          <button
+            type="button"
+            onclick="dockZoomedPanel('right')"
+            data-dock-direction="right"
+            aria-label="Dock panel to the right"
+            title="Dock to right side"
+            class="panel-dock-btn">
+            <span class="panel-dock-label">Dock Right</span>
+            <span class="panel-dock-arrow" aria-hidden="true">→</span>
+          </button>
+        </div>
       </div>
     </section>
 
 
     <!-- RIGHT COLUMN: DYNAMIC CONTENT DISPLAY SCREEN (7 cols) -->
-    <section class="lg:col-span-7 bg-zinc-900/90 rounded-3xl p-6 md:p-8 border border-amber-900/30 shadow-2xl backdrop-blur-md min-h-[560px] flex flex-col justify-between">
+    <section id="info-slot" data-panel-slot="info" data-slot-side="right" class="dashboard-slot lg:col-span-7">
+      <div id="zoom-frame-info" class="panel-zoom-frame w-full flex flex-col items-center">
+        <div id="panel-info" data-panel="info" class="zoomable-panel w-full bg-zinc-900/90 rounded-3xl p-6 md:p-8 border border-amber-900/30 shadow-2xl backdrop-blur-md min-h-[560px] flex flex-col justify-between relative">
+
+          <!-- Desktop Expand Button (Upper-Left) -->
+          <button
+            type="button"
+            id="expand-btn-info"
+            onclick="zoomPanel('info')"
+            aria-label="Expand information panel"
+            title="Expand panel"
+            class="panel-expand-btn hidden lg:inline-flex items-center justify-center">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="3 6.5 3 3 6.5 3"></polyline>
+              <line x1="3" y1="3" x2="6.5" y2="6.5"></line>
+              <polyline points="13 9.5 13 13 9.5 13"></polyline>
+              <line x1="13" y1="13" x2="9.5" y2="9.5"></line>
+            </svg>
+          </button>
+
+          <!-- Desktop Close (X) Button (Upper-Right when zoomed) -->
+          <button
+            type="button"
+            id="close-zoom-info"
+            onclick="closeZoomedPanel()"
+            aria-label="Close zoomed information panel"
+            title="Close (Esc)"
+            class="panel-close-btn hidden items-center justify-center">
+            <i class="fa-solid fa-xmark text-sm" aria-hidden="true"></i>
+          </button>
       
-      <!-- Screen Header / Now Playing Banner -->
-      <div>
-        <div class="flex items-center justify-between pb-4 mb-6 border-b border-amber-900/40">
-          <div class="flex items-center space-x-3">
-            <div class="w-3 h-3 rounded-full bg-amber-500 animate-ping"></div>
-            <span class="font-mono text-xs text-amber-400 tracking-widest uppercase">Now Spinning Section:</span>
-          </div>
-          <span id="current-badge" class="px-3 py-1 bg-amber-500/10 text-amber-300 border border-amber-500/30 rounded-full text-xs font-semibold uppercase tracking-wider">
-            About Me
-          </span>
-        </div>
+          <!-- Screen Header / Now Playing Banner -->
+          <div>
+            <div class="panel-top-bar flex items-center justify-between pb-4 mb-6 border-b border-amber-900/40">
+              <div class="flex items-center space-x-3">
+                <div class="w-3 h-3 rounded-full bg-amber-500 animate-ping"></div>
+                <span class="font-mono text-xs text-amber-400 tracking-widest uppercase">Now Spinning Section:</span>
+              </div>
+              <span id="current-badge" class="px-3 py-1 bg-amber-500/10 text-amber-300 border border-amber-500/30 rounded-full text-xs font-semibold uppercase tracking-wider">
+                About Me
+              </span>
+            </div>
 
         <!-- DYNAMIC CONTENT CONTAINERS -->
 
@@ -330,21 +412,50 @@
 
       </div>
 
-      <!-- Footer Social Links -->
-      <div class="pt-4 mt-4 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
-        <span>© 2026 Iancu-Victor Jelea</span>
-        <div class="flex space-x-4">
-          <a href="https://github.com/ioesspie" class="hover:text-amber-400 transition-colors"><i class="fa-brands fa-github text-base"></i></a>
-          <a href="https://www.instagram.com/ioesspie/" class="hover:text-amber-400 transition-colors"><i class="fa-brands fa-instagram text-base"></i></a>
-          <a href="https://www.linkedin.com/in/iancu-jelea-61b62b28a/" class="hover:text-amber-400 transition-colors"><i class="fa-brands fa-linkedin text-base"></i></a>
-          <a href="https://www.facebook.com/profile.php?id=61550540963056" class="hover:text-amber-400 transition-colors"><i class="fa-solid fa-brands fa-facebook text-base"></i></a>
-          <a href="https://ioesspie.itch.io" class="hover:text-amber-400 transition-colors"><i class="fa-solid fa-brands fa-itch-io text-base"></i></a>
+          <!-- Footer Social Links -->
+          <div class="pt-4 mt-4 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
+            <span>© 2026 Iancu-Victor Jelea</span>
+            <div class="flex space-x-4">
+              <a href="https://github.com/ioesspie" class="hover:text-amber-400 transition-colors"><i class="fa-brands fa-github text-base"></i></a>
+              <a href="https://www.instagram.com/ioesspie/" class="hover:text-amber-400 transition-colors"><i class="fa-brands fa-instagram text-base"></i></a>
+              <a href="https://www.linkedin.com/in/iancu-jelea-61b62b28a/" class="hover:text-amber-400 transition-colors"><i class="fa-brands fa-linkedin text-base"></i></a>
+              <a href="https://www.facebook.com/profile.php?id=61550540963056" class="hover:text-amber-400 transition-colors"><i class="fa-solid fa-brands fa-facebook text-base"></i></a>
+              <a href="https://ioesspie.itch.io" class="hover:text-amber-400 transition-colors"><i class="fa-solid fa-brands fa-itch-io text-base"></i></a>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Directional Docking Controls (Displayed beneath zoomed panel on desktop) -->
+        <div id="dock-controls-info" class="panel-dock-controls hidden" role="group" aria-label="Dock information panel">
+          <button
+            type="button"
+            onclick="dockZoomedPanel('left')"
+            data-dock-direction="left"
+            aria-label="Dock panel to the left"
+            title="Dock to left side"
+            class="panel-dock-btn">
+            <span class="panel-dock-arrow" aria-hidden="true">←</span>
+            <span class="panel-dock-label">Dock Left</span>
+          </button>
+          <button
+            type="button"
+            onclick="dockZoomedPanel('right')"
+            data-dock-direction="right"
+            aria-label="Dock panel to the right"
+            title="Dock to right side"
+            class="panel-dock-btn">
+            <span class="panel-dock-label">Dock Right</span>
+            <span class="panel-dock-arrow" aria-hidden="true">→</span>
+          </button>
         </div>
       </div>
-
     </section>
 
   </main>
+
+  <!-- PANEL ZOOM BACKDROP OVERLAY (Desktop Only) -->
+  <div id="panel-zoom-backdrop" class="panel-zoom-backdrop hidden" aria-hidden="true"></div>
 
 
   <!-- BOTTOM CRATE: VINYL RECORD SELECTION RACK -->

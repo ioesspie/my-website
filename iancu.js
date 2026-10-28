@@ -42,6 +42,15 @@
     let previousVolume = 0.8;
     let isMuted = false;
 
+    // --- DESKTOP PANEL ZOOM & DIRECTIONAL DOCKING STATE ---
+    const panelZoomState = {
+      activePanel: null, // null | 'turntable' | 'info'
+      slots: {
+        left: 'turntable',
+        right: 'info'
+      }
+    };
+
     // Escape API-provided text before inserting it into HTML
     function escapeHTML(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -60,6 +69,7 @@
       loadSettings();
       setupDragAndDrop();
       updateVolumeUI();
+      setupPanelZoomAndDocking();
     };
 
     function initAudio() {
@@ -717,4 +727,198 @@
       feedback.classList.remove("hidden");
       e.target.reset();
       setTimeout(() => feedback.classList.add("hidden"), 4000);
+    }
+
+    // --- DESKTOP-ONLY INTERACTIVE PANEL ZOOM, BLUR & DIRECTIONAL DOCKING ---
+    function isDesktopViewport() {
+      return window.matchMedia("(min-width: 1024px)").matches;
+    }
+
+    function applyPanelSlotOrder() {
+      const turntableSlot = document.getElementById("turntable-slot");
+      const infoSlot = document.getElementById("info-slot");
+
+      const turntableSide = panelZoomState.slots.left === "turntable" ? "left" : "right";
+      const infoSide = panelZoomState.slots.left === "info" ? "left" : "right";
+
+      if (turntableSlot) {
+        turntableSlot.setAttribute("data-slot-side", turntableSide);
+      }
+      if (infoSlot) {
+        infoSlot.setAttribute("data-slot-side", infoSide);
+      }
+
+      // Update active-side indicator on directional docking buttons
+      ["turntable", "info"].forEach(panelKey => {
+        const currentSide = panelZoomState.slots.left === panelKey ? "left" : "right";
+        const controls = document.getElementById(`dock-controls-${panelKey}`);
+        if (!controls) return;
+        controls.querySelectorAll(".panel-dock-btn").forEach(btn => {
+          const dir = btn.getAttribute("data-dock-direction");
+          btn.classList.toggle("is-current-side", dir === currentSide);
+        });
+      });
+    }
+
+    function zoomPanel(panelKey) {
+      if (!isDesktopViewport()) return;
+      if (panelKey !== "turntable" && panelKey !== "info") return;
+      if (panelZoomState.activePanel === panelKey) return;
+
+      // If another panel was active, reset its zoom state first without altering slot order
+      if (panelZoomState.activePanel) {
+        closeZoomedPanel();
+      }
+
+      // Preserve underlying grid slot heights so neither the other panel nor page vertical flow shifts
+      const turntableSlot = document.getElementById("turntable-slot");
+      const infoSlot = document.getElementById("info-slot");
+      if (turntableSlot) {
+        turntableSlot.style.minHeight = `${turntableSlot.offsetHeight}px`;
+      }
+      if (infoSlot) {
+        infoSlot.style.minHeight = `${infoSlot.offsetHeight}px`;
+      }
+
+      panelZoomState.activePanel = panelKey;
+      applyPanelSlotOrder();
+
+      const backdrop = document.getElementById("panel-zoom-backdrop");
+      const zoomFrame = document.getElementById(`zoom-frame-${panelKey}`);
+      const panelEl = document.getElementById(`panel-${panelKey}`);
+      const expandBtn = document.getElementById(`expand-btn-${panelKey}`);
+      const closeBtn = document.getElementById(`close-zoom-${panelKey}`);
+      const dockControls = document.getElementById(`dock-controls-${panelKey}`);
+
+      if (backdrop) {
+        backdrop.classList.remove("hidden");
+        backdrop.classList.add("is-active");
+        backdrop.setAttribute("aria-hidden", "false");
+      }
+      if (zoomFrame) {
+        zoomFrame.classList.add("is-zoomed");
+      }
+      if (panelEl) {
+        panelEl.classList.add("is-panel-zoomed");
+      }
+      if (expandBtn) {
+        expandBtn.classList.add("hidden");
+        expandBtn.classList.remove("lg:inline-flex");
+      }
+      if (closeBtn) {
+        closeBtn.classList.remove("hidden");
+      }
+      if (dockControls) {
+        dockControls.classList.remove("hidden");
+      }
+
+      document.body.classList.add("has-zoomed-panel");
+      document.body.setAttribute("data-zoomed-panel", panelKey);
+    }
+
+    function closeZoomedPanel() {
+      panelZoomState.activePanel = null;
+
+      ["turntable", "info"].forEach(panelKey => {
+        const zoomFrame = document.getElementById(`zoom-frame-${panelKey}`);
+        const panelEl = document.getElementById(`panel-${panelKey}`);
+        const expandBtn = document.getElementById(`expand-btn-${panelKey}`);
+        const closeBtn = document.getElementById(`close-zoom-${panelKey}`);
+        const dockControls = document.getElementById(`dock-controls-${panelKey}`);
+
+        if (zoomFrame) {
+          zoomFrame.classList.remove("is-zoomed");
+        }
+        if (panelEl) {
+          panelEl.classList.remove("is-panel-zoomed");
+        }
+        if (expandBtn) {
+          expandBtn.classList.remove("hidden");
+          expandBtn.classList.add("lg:inline-flex");
+        }
+        if (closeBtn) {
+          closeBtn.classList.add("hidden");
+        }
+        if (dockControls) {
+          dockControls.classList.add("hidden");
+        }
+      });
+
+      const backdrop = document.getElementById("panel-zoom-backdrop");
+      if (backdrop) {
+        backdrop.classList.remove("is-active");
+        backdrop.classList.add("hidden");
+        backdrop.setAttribute("aria-hidden", "true");
+      }
+
+      const turntableSlot = document.getElementById("turntable-slot");
+      const infoSlot = document.getElementById("info-slot");
+      if (turntableSlot) {
+        turntableSlot.style.minHeight = "";
+      }
+      if (infoSlot) {
+        infoSlot.style.minHeight = "";
+      }
+
+      document.body.classList.remove("has-zoomed-panel");
+      document.body.removeAttribute("data-zoomed-panel");
+
+      applyPanelSlotOrder();
+    }
+
+    function dockZoomedPanel(direction) {
+      if (!panelZoomState.activePanel) return;
+      if (direction !== "left" && direction !== "right") return;
+
+      const activePanel = panelZoomState.activePanel;
+      const otherPanel = activePanel === "turntable" ? "info" : "turntable";
+
+      if (direction === "left") {
+        panelZoomState.slots.left = activePanel;
+        panelZoomState.slots.right = otherPanel;
+      } else {
+        panelZoomState.slots.right = activePanel;
+        panelZoomState.slots.left = otherPanel;
+      }
+
+      applyPanelSlotOrder();
+      closeZoomedPanel();
+    }
+
+    function setupPanelZoomAndDocking() {
+      applyPanelSlotOrder();
+
+      if (setupPanelZoomAndDocking._initialized) return;
+      setupPanelZoomAndDocking._initialized = true;
+
+      // Escape key closes higher-priority modals first, then closes zoomed panel
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+
+        const filmModal = document.getElementById("film-modal");
+        if (filmModal && !filmModal.classList.contains("hidden")) {
+          closeModal();
+          return;
+        }
+
+        if (panelZoomState.activePanel) {
+          e.preventDefault();
+          closeZoomedPanel();
+        }
+      });
+
+      // Safely exit zoom mode if viewport changes from desktop to mobile/narrow
+      const desktopMediaQuery = window.matchMedia("(min-width: 1024px)");
+      const handleViewportChange = () => {
+        if (!isDesktopViewport() && panelZoomState.activePanel) {
+          closeZoomedPanel();
+        }
+      };
+
+      if (typeof desktopMediaQuery.addEventListener === "function") {
+        desktopMediaQuery.addEventListener("change", handleViewportChange);
+      } else if (typeof desktopMediaQuery.addListener === "function") {
+        desktopMediaQuery.addListener(handleViewportChange);
+      }
+      window.addEventListener("resize", handleViewportChange);
     }
