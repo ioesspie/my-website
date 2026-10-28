@@ -730,8 +730,162 @@
     }
 
     // --- DESKTOP-ONLY INTERACTIVE PANEL ZOOM, BLUR & DIRECTIONAL DOCKING ---
+    const PANEL_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+    const PANEL_DURATION_MS = 420;
+    const BACKDROP_DURATION_MS = 380;
+
     function isDesktopViewport() {
       return window.matchMedia("(min-width: 1024px)").matches;
+    }
+
+    function prefersReducedMotion() {
+      return typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+
+    function measureElementRect(el) {
+      if (!el || typeof el.getBoundingClientRect !== "function") return null;
+      const r = el.getBoundingClientRect();
+      if (!r || !(r.width > 0 && r.height > 0)) return null;
+      return {
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2
+      };
+    }
+
+    function cancelElementFlip(el) {
+      if (!el) return;
+      if (el._flipAnim) {
+        try { el._flipAnim.cancel(); } catch (e) {}
+        el._flipAnim = null;
+      }
+      if (el.style) {
+        el.style.zIndex = "";
+        el.style.willChange = "";
+      }
+    }
+
+    function runFlipAnimation(el, firstRect, lastRect, options = {}) {
+      if (!el || !firstRect || !lastRect || prefersReducedMotion() || typeof el.animate !== "function") {
+        return null;
+      }
+
+      const dx = firstRect.cx - lastRect.cx;
+      const dy = firstRect.cy - lastRect.cy;
+      const sx = firstRect.width / lastRect.width;
+      const sy = firstRect.height / lastRect.height;
+
+      const hasTranslation = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
+      const hasScale = Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005;
+      if (!hasTranslation && !hasScale) return null;
+
+      cancelElementFlip(el);
+
+      if (options.zIndex && el.style) {
+        el.style.zIndex = String(options.zIndex);
+      }
+      if (el.style) {
+        el.style.willChange = "transform";
+      }
+
+      const anim = el.animate(
+        [
+          {
+            transformOrigin: "center center",
+            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`
+          },
+          {
+            transformOrigin: "center center",
+            transform: "translate3d(0, 0, 0) scale(1, 1)"
+          }
+        ],
+        {
+          duration: options.duration || PANEL_DURATION_MS,
+          easing: options.easing || PANEL_EASING
+        }
+      );
+
+      el._flipAnim = anim;
+      const cleanup = () => {
+        if (el._flipAnim === anim) {
+          el._flipAnim = null;
+          if (el.style) {
+            el.style.zIndex = "";
+            el.style.willChange = "";
+          }
+        }
+      };
+      anim.onfinish = cleanup;
+      anim.oncancel = cleanup;
+      return { anim, dx, dy, sx, sy };
+    }
+
+    function animateBackdrop(show, skipAnimation = false) {
+      const backdrop = document.getElementById("panel-zoom-backdrop");
+      if (!backdrop) return;
+
+      if (backdrop._backdropAnim) {
+        try { backdrop._backdropAnim.cancel(); } catch (e) {}
+        backdrop._backdropAnim = null;
+      }
+
+      if (show) {
+        backdrop.classList.remove("hidden", "is-closing");
+        backdrop.classList.add("is-active");
+        backdrop.setAttribute("aria-hidden", "false");
+
+        if (!skipAnimation && !prefersReducedMotion() && typeof backdrop.animate === "function") {
+          const anim = backdrop.animate(
+            [
+              { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" },
+              { opacity: 1, backdropFilter: "blur(10px)", webkitBackdropFilter: "blur(10px)" }
+            ],
+            { duration: BACKDROP_DURATION_MS, easing: PANEL_EASING }
+          );
+          backdrop._backdropAnim = anim;
+          anim.onfinish = () => {
+            if (backdrop._backdropAnim === anim) backdrop._backdropAnim = null;
+          };
+          anim.oncancel = () => {
+            if (backdrop._backdropAnim === anim) backdrop._backdropAnim = null;
+          };
+        }
+      } else {
+        backdrop.classList.remove("is-active");
+        backdrop.setAttribute("aria-hidden", "true");
+
+        if (!skipAnimation && !prefersReducedMotion() && typeof backdrop.animate === "function") {
+          backdrop.classList.remove("hidden");
+          backdrop.classList.add("is-closing");
+          const anim = backdrop.animate(
+            [
+              { opacity: 1, backdropFilter: "blur(10px)", webkitBackdropFilter: "blur(10px)" },
+              { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" }
+            ],
+            { duration: BACKDROP_DURATION_MS, easing: PANEL_EASING }
+          );
+          backdrop._backdropAnim = anim;
+          anim.onfinish = () => {
+            if (backdrop._backdropAnim === anim) {
+              backdrop._backdropAnim = null;
+              if (!panelZoomState.activePanel) {
+                backdrop.classList.remove("is-closing");
+                backdrop.classList.add("hidden");
+              }
+            }
+          };
+          anim.oncancel = () => {
+            if (backdrop._backdropAnim === anim) backdrop._backdropAnim = null;
+          };
+        } else {
+          backdrop.classList.remove("is-closing");
+          backdrop.classList.add("hidden");
+        }
+      }
     }
 
     function applyPanelSlotOrder() {
@@ -767,8 +921,19 @@
 
       // If another panel was active, reset its zoom state first without altering slot order
       if (panelZoomState.activePanel) {
-        closeZoomedPanel();
+        closeZoomedPanel({ skipAnimation: true });
       }
+
+      const zoomFrame = document.getElementById(`zoom-frame-${panelKey}`);
+      const panelEl = document.getElementById(`panel-${panelKey}`);
+      const expandBtn = document.getElementById(`expand-btn-${panelKey}`);
+      const closeBtn = document.getElementById(`close-zoom-${panelKey}`);
+      const dockControls = document.getElementById(`dock-controls-${panelKey}`);
+
+      // Capture First rect (including any in-flight transform if interrupted)
+      const firstRect = measureElementRect(panelEl);
+      cancelElementFlip(panelEl);
+      cancelElementFlip(dockControls);
 
       // Preserve underlying grid slot heights so neither the other panel nor page vertical flow shifts
       const turntableSlot = document.getElementById("turntable-slot");
@@ -783,18 +948,8 @@
       panelZoomState.activePanel = panelKey;
       applyPanelSlotOrder();
 
-      const backdrop = document.getElementById("panel-zoom-backdrop");
-      const zoomFrame = document.getElementById(`zoom-frame-${panelKey}`);
-      const panelEl = document.getElementById(`panel-${panelKey}`);
-      const expandBtn = document.getElementById(`expand-btn-${panelKey}`);
-      const closeBtn = document.getElementById(`close-zoom-${panelKey}`);
-      const dockControls = document.getElementById(`dock-controls-${panelKey}`);
+      animateBackdrop(true);
 
-      if (backdrop) {
-        backdrop.classList.remove("hidden");
-        backdrop.classList.add("is-active");
-        backdrop.setAttribute("aria-hidden", "false");
-      }
       if (zoomFrame) {
         zoomFrame.classList.add("is-zoomed");
       }
@@ -814,9 +969,49 @@
 
       document.body.classList.add("has-zoomed-panel");
       document.body.setAttribute("data-zoomed-panel", panelKey);
+
+      // Measure Last rect in centered zoomed layout and play FLIP transition
+      const lastRect = measureElementRect(panelEl);
+      const flipResult = runFlipAnimation(panelEl, firstRect, lastRect);
+
+      if (dockControls && !prefersReducedMotion() && typeof dockControls.animate === "function") {
+        const startDx = flipResult ? flipResult.dx * 0.4 : 0;
+        const startDy = flipResult ? Math.max(10, flipResult.dy * 0.25) : 12;
+        const dockAnim = dockControls.animate(
+          [
+            { opacity: 0, transform: `translate3d(${startDx}px, ${startDy}px, 0) scale(0.92)` },
+            { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
+          ],
+          { duration: PANEL_DURATION_MS, easing: PANEL_EASING }
+        );
+        dockControls._flipAnim = dockAnim;
+        const cleanDock = () => {
+          if (dockControls._flipAnim === dockAnim) dockControls._flipAnim = null;
+        };
+        dockAnim.onfinish = cleanDock;
+        dockAnim.oncancel = cleanDock;
+      }
     }
 
-    function closeZoomedPanel() {
+    function closeZoomedPanel(options = {}) {
+      const skipAnimation = Boolean(options && options.skipAnimation);
+      const activeKey = panelZoomState.activePanel;
+      const otherKey = activeKey === "turntable" ? "info" : (activeKey === "info" ? "turntable" : null);
+
+      const activePanelEl = activeKey ? document.getElementById(`panel-${activeKey}`) : null;
+      const otherPanelEl = otherKey ? document.getElementById(`panel-${otherKey}`) : null;
+
+      // Capture First rects before leaving zoomed layout (unless already provided by dockZoomedPanel)
+      const activeFirstRect = !skipAnimation
+        ? (options.activeFirstRect || measureElementRect(activePanelEl))
+        : null;
+      const otherFirstRect = !skipAnimation
+        ? (options.otherFirstRect || measureElementRect(otherPanelEl))
+        : null;
+
+      if (activePanelEl) cancelElementFlip(activePanelEl);
+      if (otherPanelEl) cancelElementFlip(otherPanelEl);
+
       panelZoomState.activePanel = null;
 
       ["turntable", "info"].forEach(panelKey => {
@@ -826,6 +1021,10 @@
         const closeBtn = document.getElementById(`close-zoom-${panelKey}`);
         const dockControls = document.getElementById(`dock-controls-${panelKey}`);
 
+        if (dockControls) {
+          cancelElementFlip(dockControls);
+          dockControls.classList.add("hidden");
+        }
         if (zoomFrame) {
           zoomFrame.classList.remove("is-zoomed");
         }
@@ -839,17 +1038,7 @@
         if (closeBtn) {
           closeBtn.classList.add("hidden");
         }
-        if (dockControls) {
-          dockControls.classList.add("hidden");
-        }
       });
-
-      const backdrop = document.getElementById("panel-zoom-backdrop");
-      if (backdrop) {
-        backdrop.classList.remove("is-active");
-        backdrop.classList.add("hidden");
-        backdrop.setAttribute("aria-hidden", "true");
-      }
 
       const turntableSlot = document.getElementById("turntable-slot");
       const infoSlot = document.getElementById("info-slot");
@@ -864,6 +1053,15 @@
       document.body.removeAttribute("data-zoomed-panel");
 
       applyPanelSlotOrder();
+      animateBackdrop(false, skipAnimation);
+
+      if (!skipAnimation) {
+        const activeLastRect = measureElementRect(activePanelEl);
+        const otherLastRect = measureElementRect(otherPanelEl);
+
+        runFlipAnimation(activePanelEl, activeFirstRect, activeLastRect, { zIndex: 40 });
+        runFlipAnimation(otherPanelEl, otherFirstRect, otherLastRect, { zIndex: 36 });
+      }
     }
 
     function dockZoomedPanel(direction) {
@@ -873,6 +1071,13 @@
       const activePanel = panelZoomState.activePanel;
       const otherPanel = activePanel === "turntable" ? "info" : "turntable";
 
+      const activePanelEl = document.getElementById(`panel-${activePanel}`);
+      const otherPanelEl = document.getElementById(`panel-${otherPanel}`);
+
+      // Capture First rects before updating slot order so both the active panel and swapped panel animate
+      const activeFirstRect = measureElementRect(activePanelEl);
+      const otherFirstRect = measureElementRect(otherPanelEl);
+
       if (direction === "left") {
         panelZoomState.slots.left = activePanel;
         panelZoomState.slots.right = otherPanel;
@@ -881,8 +1086,7 @@
         panelZoomState.slots.left = otherPanel;
       }
 
-      applyPanelSlotOrder();
-      closeZoomedPanel();
+      closeZoomedPanel({ activeFirstRect, otherFirstRect });
     }
 
     function setupPanelZoomAndDocking() {
@@ -911,7 +1115,7 @@
       const desktopMediaQuery = window.matchMedia("(min-width: 1024px)");
       const handleViewportChange = () => {
         if (!isDesktopViewport() && panelZoomState.activePanel) {
-          closeZoomedPanel();
+          closeZoomedPanel({ skipAnimation: true });
         }
       };
 
