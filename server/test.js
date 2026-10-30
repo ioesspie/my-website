@@ -9,13 +9,16 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hifi-test-'));
 const PORT = 3900 + Math.floor(Math.random() * 90);
+const MOCK_EMAIL_PORT = PORT + 100;
 const BASE = `http://127.0.0.1:${PORT}`;
 const ADMIN = { username: 'testadmin', password: 'correct-horse-battery' };
+const TEST_RESEND_KEY = 're_test_secret_key_99999';
 const ENV = {
   ...process.env,
   NODE_ENV: 'test',
@@ -24,10 +27,17 @@ const ENV = {
   UPLOADS_DIR: path.join(TMP, 'uploads'),
   SESSION_SECRET: 'test-secret-0123456789abcdef',
   ADMIN_USERNAME: ADMIN.username,
-  ADMIN_PASSWORD: ADMIN.password
+  ADMIN_PASSWORD: ADMIN.password,
+  RESEND_API_KEY: TEST_RESEND_KEY,
+  CONTACT_FROM_EMAIL: 'Portfolio Contact <onboarding@resend.dev>',
+  CONTACT_TO_EMAIL: 'ianculjelea@gmail.com',
+  RESEND_API_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/emails`
 };
 
 let server;
+let mockEmailServer;
+const sentEmails = [];
+let mockEmailFailNext = false;
 let cookie = '';
 const state = {};
 
@@ -64,6 +74,34 @@ function fileForm(name, type, bytes) {
 }
 
 before(async () => {
+  mockEmailServer = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch (_) {}
+      if (mockEmailFailNext) {
+        mockEmailFailNext = false;
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          statusCode: 403,
+          name: 'validation_error',
+          message: `Internal provider error with secret ${TEST_RESEND_KEY}`
+        }));
+        return;
+      }
+      sentEmails.push({
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        body: parsed
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: `email_${sentEmails.length}` }));
+    });
+  });
+  await new Promise(resolve => mockEmailServer.listen(MOCK_EMAIL_PORT, '127.0.0.1', resolve));
+
   const seed = spawnSync(process.execPath, [path.join(__dirname, 'seed.js')], { env: ENV, encoding: 'utf8' });
   assert.equal(seed.status, 0, seed.stderr || seed.stdout);
   await startServer();
@@ -71,6 +109,7 @@ before(async () => {
 
 after(async () => {
   if (server && server.exitCode === null) await stopServer();
+  if (mockEmailServer) await new Promise(resolve => mockEmailServer.close(resolve));
   fs.rmSync(TMP, { recursive: true, force: true });
 });
 
@@ -475,4 +514,236 @@ test('admin and auth API responses are not cacheable', async () => {
     const r = await api(m, u, { auth: false, body: b });
     assert.equal(r.headers.get('cache-control'), 'no-store', `${m} ${u}`);
   }
+});
+
+// ---------- Contact Form & Email Integration ----------
+test('contact validation rejects missing fields, invalid emails, header injection, and oversized inputs', async () => {
+  const invalidPayloads = [
+    {},
+    { name: '', email: 'jane@example.com', message: 'Hello' },
+    { name: '   ', email: 'jane@example.com', message: 'Hello' },
+    { name: 'Jane', email: '', message: 'Hello' },
+    { name: 'Jane', email: 'not-an-email', message: 'Hello' },
+    { name: 'Jane', email: 'jane@invalid', message: 'Hello' },
+    { name: 'Jane', email: 'jane..doe@example.com', message: 'Hello' },
+    { name: 'Jane', email: 'jane@example.com\r\nBcc: victim@example.com', message: 'Hello' },
+    { name: 'Jane\r\nBcc: victim@example.com', email: 'jane@example.com', message: 'Hello' },
+    { name: 'Jane', email: 'jane@example.com', message: '' },
+    { name: 'Jane', email: 'jane@example.com', message: '    ' },
+    { name: 'A'.repeat(101), email: 'jane@example.com', message: 'Hello' },
+    { name: 'Jane', email: `${'a'.repeat(245)}@example.com`, message: 'Hello' },
+    { name: 'Jane', email: 'jane@example.com', message: 'M'.repeat(5001) }
+  ];
+
+  for (const body of invalidPayloads) {
+    const r = await api('POST', '/api/contact', { auth: false, body });
+    assert.equal(r.status, 400, `should reject ${JSON.stringify(body).slice(0, 80)}`);
+  }
+  assert.equal(sentEmails.length, 0, 'no email should be sent for invalid submissions');
+});
+
+test('contact endpoint sends email via backend with fixed recipient, Reply-To, and escaped HTML', async () => {
+  const r = await api('POST', '/api/contact', {
+    auth: false,
+    body: {
+      name: 'Jane <script>alert(1)</script>',
+      email: 'jane.visitor@example.com',
+      message: 'Hey Ioesspie!\nLove your Blade Runner review & vinyl player.',
+      // Attempted recipient/sender override must be ignored
+      to: 'attacker@evil.com',
+      from: 'spoof@evil.com'
+    }
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal(sentEmails.length, 1);
+
+  const sent = sentEmails[0];
+  assert.equal(sent.headers.authorization, `Bearer ${TEST_RESEND_KEY}`);
+  assert.deepEqual(sent.body.to, ['ianculjelea@gmail.com'], 'recipient is fixed to ianculjelea@gmail.com');
+  assert.equal(sent.body.from, 'Portfolio Contact <onboarding@resend.dev>', 'sender uses authorized server address');
+  assert.equal(sent.body.reply_to, 'jane.visitor@example.com', 'Reply-To is set to visitor email');
+  assert.match(sent.body.subject, /^Portfolio Contact: Jane <script>alert\(1\)<\/script>$/);
+  assert.match(sent.body.text, /jane\.visitor@example\.com/);
+  assert.match(sent.body.text, /Submitted: \d{4}-\d{2}-\d{2}T/);
+  assert.ok(!sent.body.html.includes('<script>alert(1)</script>'), 'raw script tag must be escaped in HTML email');
+  assert.ok(sent.body.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'escaped script tag present in HTML');
+  assert.ok(sent.body.html.includes('Blade Runner review &amp; vinyl player.'));
+});
+
+test('contact provider failures return 502 without falsely claiming success or leaking secrets', async () => {
+  mockEmailFailNext = true;
+  const r = await api('POST', '/api/contact', {
+    auth: false,
+    body: {
+      name: 'Alex',
+      email: 'alex@example.com',
+      message: 'Testing provider failure handling.'
+    }
+  });
+  assert.equal(r.status, 502);
+  assert.ok(r.body.error, 'returns an error message');
+  assert.ok(!JSON.stringify(r.body).includes(TEST_RESEND_KEY), 'never leaks RESEND_API_KEY in error response');
+  assert.equal(sentEmails.length, 1, 'failed request was not recorded as delivered');
+});
+
+test('contact honeypot rejects bots and rate limiter blocks excessive submissions (429)', async () => {
+  // Honeypot filled by bot -> rejected with 400 and does NOT call email provider
+  const botRes = await api('POST', '/api/contact', {
+    auth: false,
+    body: {
+      name: 'Spam Bot',
+      email: 'bot@spam.example',
+      message: 'Buy cheap watches!',
+      website: 'https://spam.example'
+    }
+  });
+  assert.equal(botRes.status, 400);
+  assert.equal(sentEmails.length, 1, 'honeypot submission must not call email provider');
+
+  // We have already used 3 rate-limit slots (1 success + 1 failed provider attempt + 1 honeypot).
+  // Send 2 more valid messages to reach the limit of 5 per 15 minutes:
+  for (let i = 0; i < 2; i++) {
+    const ok = await api('POST', '/api/contact', {
+      auth: false,
+      body: { name: `Visitor ${i}`, email: `v${i}@example.com`, message: 'Hello there!' }
+    });
+    assert.equal(ok.status, 200);
+  }
+  assert.equal(sentEmails.length, 3);
+
+  // 6th attempt within the window is rate-limited with 429 and does not call provider
+  const throttled = await api('POST', '/api/contact', {
+    auth: false,
+    body: { name: 'Flood', email: 'flood@example.com', message: 'Another message' }
+  });
+  assert.equal(throttled.status, 429);
+  assert.equal(sentEmails.length, 3, 'rate-limited request must not call email provider');
+});
+
+test('frontend contact form connects to /api/contact and contains no API keys or direct provider calls', async () => {
+  const publicFiles = ['iancu.html', 'iancu.js', 'mainStyle.css']
+    .map(f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))
+    .join('\n');
+  assert.ok(!publicFiles.includes(TEST_RESEND_KEY), 'no Resend API key in public files');
+  assert.ok(!/api\.resend\.com/i.test(publicFiles), 'browser never calls Resend directly');
+  assert.match(publicFiles, /fetch\(["']\/api\/contact["']/);
+  assert.match(publicFiles, /id=["']contact-name["']/);
+  assert.match(publicFiles, /id=["']contact-email["']/);
+  assert.match(publicFiles, /id=["']contact-message["']/);
+  assert.match(publicFiles, /id=["']contact-website["']/);
+});
+
+test('frontend handleFormSubmit validates inputs, prevents duplicate submissions, and handles success & failure', async () => {
+  const vm = require('node:vm');
+  const jsCode = fs.readFileSync(path.join(__dirname, '..', 'iancu.js'), 'utf8');
+
+  function makeClassList(initial = []) {
+    const set = new Set(initial);
+    return {
+      add: (...cls) => cls.forEach(c => set.add(c)),
+      remove: (...cls) => cls.forEach(c => set.delete(c)),
+      contains: c => set.has(c),
+      toggle: (c, force) => (force === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : (force ? set.add(c) : set.delete(c)))
+    };
+  }
+
+  const elements = {
+    'contact-name': { value: '', focus() {} },
+    'contact-email': { value: '', focus() {} },
+    'contact-message': { value: '', focus() {} },
+    'contact-website': { value: '' },
+    'contact-submit': { disabled: false, textContent: 'Send Transmission' },
+    'form-feedback': { textContent: '', classList: makeClassList(['hidden']) }
+  };
+
+  let fetchCalls = 0;
+  let pendingResolve = null;
+
+  const sandbox = {
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} },
+    location: { protocol: 'http:' },
+    document: {
+      getElementById: id => elements[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      documentElement: { style: { setProperty() {}, removeProperty() {} } },
+      body: { classList: makeClassList(), setAttribute() {}, removeAttribute() {} }
+    },
+    fetch: (url, opts) => {
+      fetchCalls++;
+      return new Promise(resolve => {
+        pendingResolve = { url, opts, resolve };
+      });
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    console
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(jsCode, sandbox);
+
+  let resetCalled = 0;
+  const fakeEvent = {
+    preventDefault() {},
+    target: {
+      reset() {
+        resetCalled++;
+        elements['contact-name'].value = '';
+        elements['contact-email'].value = '';
+        elements['contact-message'].value = '';
+      },
+      querySelector: () => null
+    }
+  };
+
+  // 1. Missing name rejected client-side without calling fetch
+  await sandbox.handleFormSubmit(fakeEvent);
+  assert.equal(fetchCalls, 0);
+  assert.ok(elements['form-feedback'].classList.contains('text-red-400'));
+  assert.match(elements['form-feedback'].textContent, /enter your name/i);
+
+  // 2. Invalid email rejected client-side without calling fetch
+  elements['contact-name'].value = 'Jane Doe';
+  elements['contact-email'].value = 'invalid-email';
+  elements['contact-message'].value = 'Hello!';
+  await sandbox.handleFormSubmit(fakeEvent);
+  assert.equal(fetchCalls, 0);
+  assert.match(elements['form-feedback'].textContent, /valid email/i);
+
+  // 3. In-flight request disables button and blocks duplicate submission
+  elements['contact-email'].value = 'jane@example.com';
+  const firstPromise = sandbox.handleFormSubmit(fakeEvent);
+  assert.equal(fetchCalls, 1);
+  assert.equal(elements['contact-submit'].disabled, true);
+  assert.equal(elements['contact-submit'].textContent, 'Sending...');
+
+  // Duplicate click while first request is still in flight
+  await sandbox.handleFormSubmit(fakeEvent);
+  assert.equal(fetchCalls, 1, 'duplicate submit must be ignored while in flight');
+
+  // Resolve with error (e.g. 502) -> shows error, does NOT reset form
+  pendingResolve.resolve({
+    ok: false,
+    json: async () => ({ error: 'Unable to send your message right now.' })
+  });
+  await firstPromise;
+  assert.equal(elements['contact-submit'].disabled, false);
+  assert.equal(elements['contact-submit'].textContent, 'Send Transmission');
+  assert.equal(resetCalled, 0, 'form must not be reset on failure');
+  assert.ok(elements['form-feedback'].classList.contains('text-red-400'));
+  assert.match(elements['form-feedback'].textContent, /Unable to send/);
+
+  // 4. Subsequent submit succeeds -> shows success and resets form
+  const secondPromise = sandbox.handleFormSubmit(fakeEvent);
+  assert.equal(fetchCalls, 2);
+  pendingResolve.resolve({
+    ok: true,
+    json: async () => ({ message: 'Message sent successfully!' })
+  });
+  await secondPromise;
+  assert.equal(resetCalled, 1, 'form is reset on success');
+  assert.ok(elements['form-feedback'].classList.contains('text-emerald-400'));
+  assert.match(elements['form-feedback'].textContent, /Message sent successfully/i);
 });

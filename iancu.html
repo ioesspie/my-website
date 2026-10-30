@@ -408,24 +408,29 @@
           <h2 class="text-xl font-bold font-retro text-amber-200">Send A Message</h2>
           <p class="text-zinc-400 text-xs">Have a project in mind, a movie recommendation, or just want to talk analog gear? Drop me a line!</p>
 
-          <form onsubmit="handleFormSubmit(event)" class="space-y-3">
-            <div>
-              <label class="block text-xs font-mono text-amber-400 mb-1">YOUR NAME</label>
-              <input type="text" required placeholder="Jane Doe" class="w-full bg-zinc-800/80 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500">
+          <form id="contact-form" onsubmit="handleFormSubmit(event)" class="space-y-3">
+            <!-- Honeypot anti-spam field (hidden from real visitors and screen readers) -->
+            <div class="hidden" aria-hidden="true">
+              <label for="contact-website">Website</label>
+              <input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off">
             </div>
             <div>
-              <label class="block text-xs font-mono text-amber-400 mb-1">EMAIL ADDRESS</label>
-              <input type="email" required placeholder="jane@example.com" class="w-full bg-zinc-800/80 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500">
+              <label for="contact-name" class="block text-xs font-mono text-amber-400 mb-1">YOUR NAME</label>
+              <input id="contact-name" name="name" type="text" required maxlength="100" autocomplete="name" placeholder="Jane Doe" class="w-full bg-zinc-800/80 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500">
             </div>
             <div>
-              <label class="block text-xs font-mono text-amber-400 mb-1">MESSAGE</label>
-              <textarea rows="3" required placeholder="Hey Ioesspie, let's talk about..." class="w-full bg-zinc-800/80 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"></textarea>
+              <label for="contact-email" class="block text-xs font-mono text-amber-400 mb-1">EMAIL ADDRESS</label>
+              <input id="contact-email" name="email" type="email" required maxlength="254" autocomplete="email" placeholder="jane@example.com" class="w-full bg-zinc-800/80 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500">
             </div>
-            <button type="submit" class="w-full py-2.5 gold-accent text-zinc-950 font-bold rounded-lg hover:brightness-110 transition-all text-sm uppercase tracking-wider">
+            <div>
+              <label for="contact-message" class="block text-xs font-mono text-amber-400 mb-1">MESSAGE</label>
+              <textarea id="contact-message" name="message" rows="3" required maxlength="5000" placeholder="Hey Ioesspie, let's talk about..." class="w-full bg-zinc-800/80 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"></textarea>
+            </div>
+            <button id="contact-submit" type="submit" class="w-full py-2.5 gold-accent text-zinc-950 font-bold rounded-lg hover:brightness-110 transition-all text-sm uppercase tracking-wider disabled:opacity-60 disabled:cursor-not-allowed">
               Send Transmission
             </button>
           </form>
-          <div id="form-feedback" class="hidden text-xs text-center text-emerald-400 font-mono mt-2">✓ Message sent successfully!</div>
+          <div id="form-feedback" role="status" aria-live="polite" class="hidden text-xs text-center text-emerald-400 font-mono mt-2">✓ Message sent successfully!</div>
         </div>
 
       </div>

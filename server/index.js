@@ -10,6 +10,7 @@ const requireAdmin = require('./middleware/requireAdmin');
 
 // Route modules
 const authRoutes = require('./routes/auth');
+const contactRoutes = require('./routes/contact');
 const { publicRouter: publicFilms, adminRouter: adminFilms } = require('./routes/films');
 const { publicRouter: publicProjects, adminRouter: adminProjects } = require('./routes/projects');
 const { publicRouter: publicAbout, adminRouter: adminAbout } = require('./routes/about');
@@ -89,12 +90,13 @@ app.use('/images', express.static(path.join(ROOT, 'public', 'images'), { dotfile
 app.use('/uploads', express.static(UPLOADS_DIR, { dotfiles: 'deny', index: false }));
 
 // --- API Routes ---
-// Admin/auth responses must never be cached by browsers or proxies
-app.use(['/api/admin', '/api/auth'], (req, res, next) => {
+// Admin/auth/contact responses must never be cached by browsers or proxies
+app.use(['/api/admin', '/api/auth', '/api/contact'], (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
 app.use('/api/auth', authRoutes);
+app.use('/api/contact', contactRoutes);
 app.use('/api/films', publicFilms);
 app.use('/api/projects', publicProjects);
 app.use('/api/about', publicAbout);

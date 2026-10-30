@@ -1187,12 +1187,106 @@
     }
 
     // --- FORM SUBMISSION HANDLING ---
-    function handleFormSubmit(e) {
-      e.preventDefault();
+    let isSubmittingContact = false;
+    let feedbackTimer = null;
+
+    function showFormFeedback(message, isError = false) {
       const feedback = document.getElementById("form-feedback");
-      feedback.classList.remove("hidden");
-      e.target.reset();
-      setTimeout(() => feedback.classList.add("hidden"), 4000);
+      if (!feedback) return;
+      if (feedbackTimer) {
+        clearTimeout(feedbackTimer);
+        feedbackTimer = null;
+      }
+      feedback.textContent = message;
+      feedback.classList.remove("hidden", "text-emerald-400", "text-red-400");
+      feedback.classList.add(isError ? "text-red-400" : "text-emerald-400");
+      if (!isError) {
+        feedbackTimer = setTimeout(() => {
+          feedback.classList.add("hidden");
+          feedbackTimer = null;
+        }, 6000);
+      }
+    }
+
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      if (isSubmittingContact) return;
+
+      const form = e.target;
+      const nameInput = document.getElementById("contact-name") || (form && form.querySelector('input[name="name"], input[type="text"]'));
+      const emailInput = document.getElementById("contact-email") || (form && form.querySelector('input[name="email"], input[type="email"]'));
+      const messageInput = document.getElementById("contact-message") || (form && form.querySelector('textarea[name="message"], textarea'));
+      const websiteInput = document.getElementById("contact-website") || (form && form.querySelector('input[name="website"]'));
+      const submitBtn = document.getElementById("contact-submit") || (form && form.querySelector('button[type="submit"]'));
+
+      const name = nameInput ? nameInput.value.trim() : "";
+      const email = emailInput ? emailInput.value.trim() : "";
+      const message = messageInput ? messageInput.value.trim() : "";
+      const website = websiteInput ? websiteInput.value : "";
+
+      if (!name) {
+        showFormFeedback("✕ Please enter your name.", true);
+        if (nameInput) nameInput.focus();
+        return;
+      }
+      if (name.length > 100) {
+        showFormFeedback("✕ Name must be at most 100 characters.", true);
+        if (nameInput) nameInput.focus();
+        return;
+      }
+      if (!email || email.length > 254 || !/^[^\s@<>(),;:"[\]\\]+@[^\s@<>(),;:"[\]\\]+\.[^\s@<>(),;:"[\]\\]{2,}$/.test(email) || email.includes("..")) {
+        showFormFeedback("✕ Please enter a valid email address.", true);
+        if (emailInput) emailInput.focus();
+        return;
+      }
+      if (!message) {
+        showFormFeedback("✕ Please enter a message.", true);
+        if (messageInput) messageInput.focus();
+        return;
+      }
+      if (message.length > 5000) {
+        showFormFeedback("✕ Message must be at most 5000 characters.", true);
+        if (messageInput) messageInput.focus();
+        return;
+      }
+
+      isSubmittingContact = true;
+      const originalBtnText = submitBtn ? submitBtn.textContent.trim() : "Send Transmission";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Sending...";
+      }
+
+      const feedback = document.getElementById("form-feedback");
+      if (feedback) feedback.classList.add("hidden");
+
+      try {
+        const res = await fetch("/api/contact", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, email, message, website })
+        });
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (_) {}
+
+        if (!res.ok) {
+          showFormFeedback(`✕ ${data.error || "Unable to send your message right now. Please try again."}`, true);
+          return;
+        }
+
+        showFormFeedback("✓ Message sent successfully! I'll get back to you soon.", false);
+        if (form && typeof form.reset === "function") form.reset();
+      } catch (err) {
+        showFormFeedback("✕ Network error. Please check your connection and try again.", true);
+      } finally {
+        isSubmittingContact = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = originalBtnText;
+        }
+      }
     }
 
     // --- DESKTOP-ONLY INTERACTIVE PANEL ZOOM, BLUR & DIRECTIONAL DOCKING ---

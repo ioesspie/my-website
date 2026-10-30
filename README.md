@@ -69,6 +69,7 @@ Public (read-only, no login): only published reviews are returned.
 | GET | `/api/tracks` |
 | GET | `/api/tracks/current` |
 | GET | `/api/settings` |
+| POST | `/api/contact` (`{ "name", "email", "message" }`) |
 
 Auth:
 
@@ -148,10 +149,25 @@ curl -b cookies.txt -H 'Content-Type: application/json' \
 curl -b cookies.txt -X PUT http://localhost:3000/api/admin/tracks/1/set-current
 ```
 
+## Contact form email delivery (Resend)
+
+The contact form on the portfolio submits `POST /api/contact` to the Express backend, which
+validates the visitor's name, email, and message, enforces rate limiting and honeypot anti-spam
+checks, and sends the email via the [Resend](https://resend.com) HTTP API.
+
+Configure these variables in `.env` (or your hosting provider's environment settings):
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `RESEND_API_KEY` | Yes | — | Your secret Resend API key (`re_...`). Never expose this in frontend code or Git. |
+| `CONTACT_FROM_EMAIL` | Optional | `Portfolio Contact <onboarding@resend.dev>` | Sender address authorized in your Resend account (either `onboarding@resend.dev` for testing to your own Resend account email, or an address on your verified custom domain). |
+| `CONTACT_TO_EMAIL` | Optional | `ianculjelea@gmail.com` | Fixed recipient email address where contact messages are delivered. |
+
 ## Deploying later
 
 Any host that runs Node and has a **persistent disk** (Render, Railway, Fly.io, a VPS).
-Set `NODE_ENV=production`, a fresh `SESSION_SECRET`, serve over HTTPS, and mount the
-persistent disk for `data/` and `uploads/` (or point `DB_PATH` / `UPLOADS_DIR` at it).
+Set `NODE_ENV=production`, a fresh `SESSION_SECRET`, `RESEND_API_KEY`, `CONTACT_FROM_EMAIL`,
+and `CONTACT_TO_EMAIL`, serve over HTTPS, and mount the persistent disk for `data/` and `uploads/`
+(or point `DB_PATH` / `UPLOADS_DIR` at it).
 Hosts with ephemeral filesystems (e.g. free tiers without a disk, serverless) will lose data on redeploy.
 

@@ -3,7 +3,15 @@
  * Each normalizer returns { value } or { error }.
  */
 
-const LIMITS = { short: 200, teaser: 500, review: 20000, list: 1000 };
+const LIMITS = {
+  short: 200,
+  teaser: 500,
+  review: 20000,
+  list: 1000,
+  contactName: 100,
+  contactEmail: 254,
+  contactMessage: 5000
+};
 
 function optText(v, max, field) {
   if (v === undefined) return { skip: true };
@@ -159,8 +167,80 @@ function parseId(v) {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[c]));
+}
+
+const EMAIL_RE = /^[^\s@<>(),;:"[\]\\\r\n\0]+@[^\s@<>(),;:"[\]\\\r\n\0]+\.[^\s@<>(),;:"[\]\\\r\n\0]{2,}$/;
+
+function isValidEmail(email) {
+  if (typeof email !== 'string') return false;
+  if (email.length === 0 || email.length > LIMITS.contactEmail) return false;
+  if (!EMAIL_RE.test(email) || email.includes('..')) return false;
+  const [local, domain] = email.split('@');
+  if (!local || !domain || local.length > 64) return false;
+  if (local.startsWith('.') || local.endsWith('.') || domain.startsWith('.') || domain.endsWith('.')) return false;
+  if (domain.startsWith('-') || domain.endsWith('-')) return false;
+  return true;
+}
+
+/**
+ * Validate a contact form submission body.
+ * Returns { data: { name, email, message } } or { error, honeypot? }.
+ */
+function validateContact(rawBody) {
+  const body = (rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)) ? rawBody : {};
+
+  // Honeypot anti-spam field: must be absent or empty
+  if (body.website !== undefined && body.website !== null && String(body.website).trim() !== '') {
+    return { error: 'Submission rejected', honeypot: true };
+  }
+
+  if (typeof body.name !== 'string' || !body.name.trim()) {
+    return { error: 'Name is required' };
+  }
+  const name = body.name.trim();
+  if (/[\r\n\0]/.test(name)) {
+    return { error: 'Name contains invalid characters' };
+  }
+  if (name.length > LIMITS.contactName) {
+    return { error: `Name must be at most ${LIMITS.contactName} characters` };
+  }
+
+  if (typeof body.email !== 'string' || !body.email.trim()) {
+    return { error: 'Email address is required' };
+  }
+  const email = body.email.trim();
+  if (email.length > LIMITS.contactEmail) {
+    return { error: `Email address must be at most ${LIMITS.contactEmail} characters` };
+  }
+  if (!isValidEmail(email)) {
+    return { error: 'Please provide a valid email address' };
+  }
+
+  if (typeof body.message !== 'string' || !body.message.trim()) {
+    return { error: 'Message is required' };
+  }
+  const message = body.message.trim();
+  if (/\0/.test(message)) {
+    return { error: 'Message contains invalid characters' };
+  }
+  if (message.length > LIMITS.contactMessage) {
+    return { error: `Message must be at most ${LIMITS.contactMessage} characters` };
+  }
+
+  return { data: { name, email, message } };
+}
+
 module.exports = {
   LIMITS, optText, optList, optYear, optRating, optStatus, optLetterboxd,
-  optMediaPath, optHttpUrl, optSortOrder, optAudioPath, optMetadata, applySchema, parseId, AUDIO_EXT
+  optMediaPath, optHttpUrl, optSortOrder, optAudioPath, optMetadata, applySchema, parseId, AUDIO_EXT,
+  escapeHtml, isValidEmail, validateContact
 };
 
