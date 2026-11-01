@@ -802,6 +802,7 @@
         `<span id="status-badge" class="badge ${ff.status}">${ff.status}</span>`)}
       <form id="film-form" novalidate>
         <div id="form-errors" class="alert error" role="alert" hidden></div>
+        ${film ? '' : tmdbPanelHtml()}
         <section class="panel"><h2>Details</h2>
           <div class="grid-2">
             <div class="field"><label for="ff-title">Title *</label><input id="ff-title" maxlength="200" required value="${esc(f.title)}"></div>
@@ -862,6 +863,7 @@
     drawPoster();
     drawStills();
     drawPublishBtn();
+    if (!film) initTmdb();
 
     const form = $('#film-form');
     form.addEventListener('input', () => setDirty(true));
@@ -922,6 +924,205 @@
     });
   }
 
+  /* ---------- Optional TMDB import (new reviews only) ----------
+   * Talks to the server's /api/admin/movies endpoints (the TMDB key never reaches the browser).
+   * It only fills movie facts; rating, teaser, review and the Letterboxd link are never touched,
+   * and nothing is saved until the normal Save button is pressed. */
+  const TMDB_IMG = 'https://image.tmdb.org/';
+
+  function tmdbPanelHtml() {
+    return `<section class="panel" id="tmdb-panel"><h2>Import from TMDB <span class="muted small">(optional)</span></h2>
+          <div class="field tmdb-box">
+            <label for="tmdb-q">Search for a movie</label>
+            <input id="tmdb-q" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="tmdb-list" aria-describedby="tmdb-hint" autocomplete="off" spellcheck="false" maxlength="100" placeholder="Start typing a title, e.g. Blade Runner">
+            <ul id="tmdb-list" class="tmdb-list" role="listbox" aria-label="TMDB search results" hidden></ul>
+            <p class="hint" id="tmdb-hint">Fills the fields below from TMDB. Your rating, teaser, review and Letterboxd link are never touched, and nothing is saved until you press Save.</p>
+          </div>
+          <div id="tmdb-status" class="alert" role="status" hidden></div>
+          <p class="hint">This product uses the TMDB API but is not endorsed or certified by <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a>.</p>
+        </section>
+`;
+  }
+
+  // Copy TMDB data into the existing form fields and Additional metadata rows.
+  function applyTmdb(d) {
+    const film = d.film || {};
+    const filled = [];
+    const kept = [];
+    const put = (sel, label, v) => { if (v) { $(sel).value = v; filled.push(label); } };
+    put('#ff-title', 'title', film.title);
+    put('#ff-year', 'year', film.year);
+    put('#ff-director', 'director', film.director);
+    put('#ff-genre', 'genres', film.genre);
+    put('#ff-cast', 'cast', film.cast_members);
+
+    // A poster you uploaded yourself is never replaced by the TMDB one.
+    if (film.poster_path) {
+      if (!ff.poster || ff.poster.startsWith(TMDB_IMG)) {
+        ff.poster = film.poster_path;
+        ff.posterPosition = defaultPosForConfig('film_poster');
+        drawPoster();
+        filled.push('poster');
+      } else kept.push('your own poster');
+    }
+
+    // Additional metadata: drop rows from an earlier import, then add/update by name (no duplicates).
+    const nameOf = row => row.querySelector('input').value.trim();
+    const previous = new Set(ff.tmdbMetaKeys || []);
+    $$('.meta-row').forEach(row => { if (previous.has(nameOf(row))) row.remove(); });
+    const entries = Object.entries(d.metadata || {}).filter(([, v]) => typeof v === 'string' && v.trim());
+    entries.forEach(([k, v]) => {
+      const existing = $$('.meta-row').find(row => nameOf(row) === k);
+      if (existing) { $$('input', existing)[1].value = v; existing.dataset.json = ''; }
+      else addMetaRow(k, v, false);
+    });
+    ff.tmdbMetaKeys = entries.map(([k]) => k);
+
+    setDirty(true);
+    return { filled, kept, metaCount: entries.length };
+  }
+
+  function initTmdb() {
+    const input = $('#tmdb-q');
+    const list = $('#tmdb-list');
+    const status = $('#tmdb-status');
+    const box = input.closest('.tmdb-box');
+    let timer = null;
+    let seq = 0;          // invalidates responses that arrive after newer input
+    let results = [];
+    let active = -1;
+    let importing = false;
+
+    // Typing in the search box is not a review edit: keep it out of the form's dirty tracking.
+    ['input', 'change'].forEach(t => input.addEventListener(t, e => e.stopPropagation()));
+
+    const showStatus = (kind, text) => {
+      status.className = `alert ${kind}`;
+      status.textContent = text;
+      status.hidden = false;
+    };
+    const hideErrorStatus = () => { if (status.classList.contains('error')) status.hidden = true; };
+
+    function openList(html) {
+      list.innerHTML = html;
+      list.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+    }
+    function closeList() {
+      list.hidden = true;
+      list.innerHTML = '';
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      active = -1;
+    }
+    function setActive(i) {
+      active = i;
+      $$('.tmdb-opt', list).forEach((li, idx) => {
+        li.classList.toggle('is-active', idx === i);
+        li.setAttribute('aria-selected', idx === i ? 'true' : 'false');
+      });
+      if (i >= 0) {
+        input.setAttribute('aria-activedescendant', `tmdb-opt-${i}`);
+        $(`#tmdb-opt-${i}`).scrollIntoView({ block: 'nearest' });
+      } else input.removeAttribute('aria-activedescendant');
+    }
+    function drawResults() {
+      if (!results.length) {
+        openList('<li class="tmdb-msg" role="presentation">No matches on TMDB. You can still fill the form in manually.</li>');
+        return;
+      }
+      openList(results.map((r, i) => `
+        <li id="tmdb-opt-${i}" class="tmdb-opt" role="option" aria-selected="false" data-i="${i}">
+          <span class="tmdb-thumb">${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy">` : '<i class="fa-solid fa-film" aria-hidden="true"></i>'}</span>
+          <span class="tmdb-txt">
+            <span><strong>${esc(r.title)}</strong> <span class="muted">${r.year ? `(${esc(r.year)})` : '(year unknown)'}</span></span>
+            ${r.original_title && r.original_title !== r.title ? `<span class="muted small">${esc(r.original_title)}</span>` : ''}
+          </span>
+        </li>`).join(''));
+    }
+
+    async function search(q) {
+      const mine = ++seq;
+      hideErrorStatus();
+      openList('<li class="tmdb-msg" role="presentation">Searching…</li>');
+      try {
+        const data = await api('GET', `/api/admin/movies/search?q=${encodeURIComponent(q)}`);
+        if (mine !== seq || !$('#tmdb-q')) return;
+        results = Array.isArray(data.results) ? data.results : [];
+        drawResults();
+        setActive(-1);
+      } catch (e) {
+        if (mine !== seq || e.status === 401) return;
+        results = [];
+        closeList();
+        showStatus('error', `${e.message} (The manual form below still works.)`);
+      }
+    }
+
+    async function choose(r) {
+      if (importing || !r) return;
+      importing = true;
+      clearTimeout(timer);
+      seq++;
+      closeList();
+      $('#tmdb-panel').setAttribute('aria-busy', 'true');
+      showStatus('info', `Importing “${r.title}”…`);
+      try {
+        const d = await api('GET', `/api/admin/movies/${r.id}`);
+        if (!$('#tmdb-panel')) return; // navigated away meanwhile
+        const out = applyTmdb(d);
+        const f = d.film || {};
+        input.value = f.title ? `${f.title}${f.year ? ` (${f.year})` : ''}` : r.title;
+        results = [];
+        showStatus('info',
+          `✓ Imported “${f.title || r.title}”${f.year ? ` (${f.year})` : ''} from TMDB: filled ${out.filled.join(', ') || 'no fields'}` +
+          ` and ${out.metaCount} additional metadata ${out.metaCount === 1 ? 'entry' : 'entries'}.` +
+          (out.kept.length ? ` Kept ${out.kept.join(' and ')}.` : '') +
+          ' Review and edit everything below, then press Save — nothing has been saved yet.');
+      } catch (e) {
+        if (e.status === 401) return;
+        showStatus('error', `Import failed: ${e.message} Nothing in the form was changed.`);
+      } finally {
+        importing = false;
+        const p = $('#tmdb-panel');
+        if (p) p.removeAttribute('aria-busy');
+      }
+    }
+
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      seq++;
+      const q = input.value.trim().replace(/\s+/g, ' ');
+      if (q.length < 2) { results = []; closeList(); hideErrorStatus(); return; }
+      timer = setTimeout(() => search(q), 300); // debounce
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault(); // Enter must never submit (save) the review form
+        if (!list.hidden && active >= 0) choose(results[active]);
+        else if (input.value.trim().length >= 2) { clearTimeout(timer); search(input.value.trim().replace(/\s+/g, ' ')); }
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!results.length) return;
+        e.preventDefault();
+        if (list.hidden) drawResults();
+        const n = results.length;
+        setActive(e.key === 'ArrowDown' ? (active + 1) % n : (active <= 0 ? n - 1 : active - 1));
+      } else if (e.key === 'Escape' && !list.hidden) {
+        e.preventDefault();
+        closeList();
+      }
+    });
+    input.addEventListener('focus', () => {
+      if (results.length && input.value.trim().length >= 2 && list.hidden) { drawResults(); setActive(-1); }
+    });
+    list.addEventListener('mousedown', e => e.preventDefault()); // keep focus in the input
+    list.addEventListener('click', e => {
+      const li = e.target.closest('.tmdb-opt');
+      if (li) choose(results[Number(li.dataset.i)]);
+    });
+    box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) closeList(); });
+  }
+
   function drawPoster() {
     const cardBox = $('#poster-box');
     const modalBox = $('#poster-box-modal');
@@ -952,7 +1153,7 @@
     row.className = 'meta-row';
     row.dataset.json = isJson ? '1' : '';
     row.innerHTML = `<input aria-label="Field name" placeholder="Name (e.g. runtime)" maxlength="60" value="${esc(k)}">
-      <input aria-label="Field value" placeholder="Value" maxlength="500" value="${esc(v)}">
+      <input aria-label="Field value" placeholder="Value" maxlength="1500" value="${esc(v)}">
       <button type="button" class="btn small danger" data-meta-remove aria-label="Remove field">Remove</button>`;
     $('#meta-rows').appendChild(row);
   }

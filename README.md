@@ -103,6 +103,8 @@ Admin (session cookie required; otherwise `401`):
 | PUT | `/api/admin/tracks/:id/set-current` | |
 | DELETE | `/api/admin/tracks/:id` | |
 | PUT | `/api/admin/settings` | `{ crackle_enabled?: bool, crackle_volume?: 0–1 }` |
+| GET | `/api/admin/movies/search?q=` | TMDB autocomplete → `{ results: [{ id, title, year, poster }] }` (needs `TMDB_API_KEY`) |
+| GET | `/api/admin/movies/:id` | TMDB details → `{ film: {title, year, director, genre, cast_members, poster_path}, metadata }`; read-only, never saves |
 | POST | `/api/admin/upload/image` | multipart field `file`; jpg/png/webp ≤ 5 MB → `{ path }` |
 | POST | `/api/admin/upload/audio` | multipart field `file`; mp3/ogg/wav/flac/m4a ≤ 20 MB → `{ path }` |
 
@@ -113,6 +115,18 @@ Film fields: `title` (required), `year` ("1984"), `director`, `genre` and `cast_
 
 Upload flow: upload the file first → use the returned `path` as `poster_path`,
 `image_path`, `album_art_path` or `audio_path`.
+
+## TMDB import (optional)
+
+The **New review** form has an *Import from TMDB* search box. Picking a result fills the title, year,
+director, genres, cast (first 10, billing order) and poster, and puts everything else (runtime,
+synopsis, tagline, companies, countries, languages, budget, revenue, keywords, key crew, …) into
+*Additional metadata*. It never touches rating, teaser, review or Letterboxd link, and nothing is saved
+until you press Save. Set `TMDB_API_KEY` in `.env` and restart. No database changes are involved.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's terms require showing that
+notice and the TMDB logo (https://www.themoviedb.org/about/logos-attribution) in an About/Credits area of
+any public site that displays TMDB data.
 
 ## Audio sources & licensing
 

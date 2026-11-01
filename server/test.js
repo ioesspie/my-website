@@ -19,6 +19,7 @@ const MOCK_EMAIL_PORT = PORT + 100;
 const BASE = `http://127.0.0.1:${PORT}`;
 const ADMIN = { username: 'testadmin', password: 'correct-horse-battery' };
 const TEST_RESEND_KEY = 're_test_secret_key_99999';
+const TEST_TMDB_KEY = 'tmdb_test_secret_key_abcdef0123456789';
 const TEST_TURNSTILE_SITE_KEY = 'test_turnstile_site_key_111';
 const TEST_TURNSTILE_SECRET_KEY = 'test_turnstile_secret_key_222';
 const ENV = {
@@ -36,7 +37,46 @@ const ENV = {
   RESEND_API_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/emails`,
   TURNSTILE_SITE_KEY: TEST_TURNSTILE_SITE_KEY,
   TURNSTILE_SECRET_KEY: TEST_TURNSTILE_SECRET_KEY,
-  TURNSTILE_VERIFY_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/siteverify`
+  TURNSTILE_VERIFY_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/siteverify`,
+  TMDB_API_KEY: TEST_TMDB_KEY,
+  TMDB_API_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/tmdb`
+};
+
+const tmdbRequests = [];
+const TMDB_SEARCH = [
+  { id: 603, title: 'The Matrix', original_title: 'The Matrix', release_date: '1999-03-30', poster_path: '/matrix.jpg' },
+  { id: 604, title: 'The Matrix Reloaded', original_title: 'The Matrix Reloaded', release_date: '2003-05-15', poster_path: null },
+  { id: 605, title: 'Matrix', original_title: 'Matrix', release_date: '', poster_path: '/m.png' }
+];
+const TMDB_MOVIE = {
+  id: 603, title: 'The Matrix', original_title: 'The Matrix', release_date: '1999-03-30', runtime: 136,
+  overview: 'A hacker learns the truth about reality.', tagline: 'Welcome to the Real World.', status: 'Released',
+  original_language: 'en', imdb_id: 'tt0133093', homepage: 'https://www.warnerbros.com/movies/matrix',
+  budget: 63000000, revenue: 463517383, poster_path: '/matrix.jpg', backdrop_path: '/back.jpg',
+  genres: [{ id: 28, name: 'Action' }, { id: 878, name: 'Science Fiction' }],
+  production_companies: [{ name: 'Warner Bros. Pictures' }, { name: 'Village Roadshow Pictures' }],
+  production_countries: [{ iso_3166_1: 'US', name: 'United States of America' }],
+  spoken_languages: [{ iso_639_1: 'en', english_name: 'English' }],
+  belongs_to_collection: { id: 2344, name: 'The Matrix Collection' },
+  keywords: { keywords: [{ name: 'simulation' }, { name: 'dystopia' }] },
+  release_dates: { results: [{ iso_3166_1: 'US', release_dates: [{ certification: '' }, { certification: 'R' }] }] },
+  credits: {
+    // deliberately out of order: billing order must be honoured and capped at 10
+    cast: Array.from({ length: 15 }, (_, i) => ({ name: `Actor ${i + 1}`, order: 14 - i })),
+    crew: [
+      { name: 'Lana Wachowski', job: 'Director' }, { name: 'Lilly Wachowski', job: 'Director' },
+      { name: 'Lana Wachowski', job: 'Screenplay' }, { name: 'Joel Silver', job: 'Producer' },
+      { name: 'Don Davis', job: 'Original Music Composer' }, { name: 'Bill Pope', job: 'Director of Photography' },
+      { name: 'Zach Staenberg', job: 'Editor' }
+    ]
+  }
+};
+// A movie where TMDB knows almost nothing: no empty metadata entries may be produced
+const TMDB_SPARSE = {
+  id: 777, title: 'Obscure Short', original_title: 'Obscure Short', release_date: '', runtime: 0, overview: '', tagline: '',
+  status: '', budget: 0, revenue: 0, poster_path: null, backdrop_path: null, genres: [], production_companies: [],
+  production_countries: [], spoken_languages: [], belongs_to_collection: null, homepage: '',
+  keywords: { keywords: [] }, credits: { cast: [], crew: [] }
 };
 
 let server;
@@ -88,6 +128,26 @@ before(async () => {
     req.on('end', () => {
       let parsed = null;
       try { parsed = JSON.parse(raw); } catch (_) {}
+
+      if (req.url.startsWith('/tmdb/')) {
+        const u = new URL(req.url, 'http://mock');
+        tmdbRequests.push({ path: u.pathname, params: Object.fromEntries(u.searchParams), auth: req.headers.authorization });
+        const send = (status, body, headers = {}) => {
+          res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+          res.end(JSON.stringify(body));
+        };
+        if (u.searchParams.get('api_key') !== TEST_TMDB_KEY) return send(401, { status_message: 'Invalid API key' });
+        if (u.pathname === '/tmdb/search/movie') {
+          if (u.searchParams.get('query') === 'ratelimit') return send(429, {}, { 'Retry-After': '7' });
+          return send(200, { results: u.searchParams.get('query') === 'nothingmatches' ? [] : TMDB_SEARCH });
+        }
+        const id = u.pathname.split('/').pop();
+        if (id === '603') return send(200, TMDB_MOVIE);
+        if (id === '429') return send(429, {}, { 'Retry-After': '12' });
+        if (id === '500') return send(500, { status_message: `boom ${TEST_TMDB_KEY}` });
+        if (id === '777') return send(200, TMDB_SPARSE);
+        return send(404, { status_message: 'The resource you requested could not be found.' });
+      }
 
       if (req.url === '/siteverify') {
         if (mockTurnstileOutageNext) {
@@ -649,6 +709,152 @@ test('data AND admin session persist across a server restart', async () => {
   assert.equal((await api('GET', '/api/settings', { auth: false })).body.crackle_enabled, true);
   assert.equal((await fetch(BASE + state.posterPath)).status, 200, 'uploaded file persists');
   assert.equal((await api('GET', '/api/auth/check')).status, 200, 'session persists (SQLite store)');
+});
+
+// ---------- Optional TMDB import ----------
+test('TMDB endpoints require an admin session', async () => {
+  for (const u of ['/api/admin/movies/search?q=matrix', '/api/admin/movies/603']) {
+    assert.equal((await api('GET', u, { auth: false })).status, 401, u);
+  }
+});
+
+test('TMDB search validates input and returns title/year/poster suggestions', async () => {
+  assert.equal((await api('GET', '/api/admin/movies/search')).status, 400);
+  assert.equal((await api('GET', '/api/admin/movies/search?q=%20%20')).status, 400);
+  assert.equal((await api('GET', '/api/admin/movies/search?q=' + 'a'.repeat(101))).status, 400);
+  assert.equal((await api('GET', '/api/admin/movies/search?q=a&q=b')).status, 400);
+
+  const r = await api('GET', '/api/admin/movies/search?q=matrix');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.results.length, 3);
+  assert.deepEqual(r.body.results[0], {
+    id: 603, title: 'The Matrix', original_title: 'The Matrix', year: '1999',
+    poster: 'https://image.tmdb.org/t/p/w92/matrix.jpg'
+  });
+  assert.equal(r.body.results[1].poster, null, 'missing poster stays null');
+  assert.equal(r.body.results[2].year, null, 'missing year stays null');
+
+  const none = await api('GET', '/api/admin/movies/search?q=nothingmatches');
+  assert.equal(none.status, 200);
+  assert.deepEqual(none.body.results, []);
+
+  // the key is used server-side only and never appears in what the browser receives
+  assert.ok(tmdbRequests.some(x => x.path === '/tmdb/search/movie' && x.params.api_key === TEST_TMDB_KEY));
+  assert.ok(!JSON.stringify([r.body, none.body]).includes(TEST_TMDB_KEY));
+});
+
+test('TMDB details map onto existing fields, extras go to metadata, personal fields are never produced', async () => {
+  const r = await api('GET', '/api/admin/movies/603');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const { film, metadata } = r.body;
+  assert.deepEqual(film, {
+    title: 'The Matrix', year: '1999',
+    director: 'Lana Wachowski, Lilly Wachowski',
+    genre: 'Action, Sci-Fi',
+    cast_members: Array.from({ length: 10 }, (_, i) => `Actor ${15 - i}`).join(', '),
+    poster_path: 'https://image.tmdb.org/t/p/w500/matrix.jpg'
+  });
+  // dedicated fields are not duplicated in metadata
+  for (const k of ['title', 'year', 'director', 'genre', 'cast', 'cast_members', 'poster']) assert.ok(!(k in metadata), k);
+  assert.equal(metadata.runtime, '136 min', 'public site reads metadata.runtime');
+  assert.equal(metadata.synopsis, 'A hacker learns the truth about reality.');
+  assert.equal(metadata.tagline, 'Welcome to the Real World.');
+  assert.equal(metadata.original_language, 'English');
+  assert.equal(metadata.release_date, '1999-03-30');
+  assert.equal(metadata.release_status, 'Released');
+  assert.equal(metadata.certification, 'R');
+  assert.equal(metadata.production_companies, 'Warner Bros. Pictures, Village Roadshow Pictures');
+  assert.equal(metadata.production_countries, 'United States of America');
+  assert.equal(metadata.spoken_languages, 'English');
+  assert.equal(metadata.collection, 'The Matrix Collection');
+  assert.equal(metadata.budget, '$63,000,000');
+  assert.equal(metadata.revenue, '$463,517,383');
+  assert.equal(metadata.keywords, 'simulation, dystopia');
+  assert.equal(metadata.writers, 'Lana Wachowski');
+  assert.equal(metadata.producers, 'Joel Silver');
+  assert.equal(metadata.composer, 'Don Davis');
+  assert.equal(metadata.cinematography, 'Bill Pope');
+  assert.equal(metadata.editor, 'Zach Staenberg');
+  assert.equal(metadata.imdb_id, 'tt0133093');
+  assert.equal(metadata.backdrop_url, 'https://image.tmdb.org/t/p/w1280/back.jpg');
+  assert.equal(metadata.tmdb_id, '603');
+  assert.ok(Object.values(metadata).every(v => typeof v === 'string' && v.trim()), 'no empty entries');
+  assert.ok(JSON.stringify(metadata).length < 4000);
+  for (const k of ['rating', 'teaser', 'review', 'letterboxd_url', 'status']) {
+    assert.ok(!(k in film) && !(k in metadata), `${k} is never imported`);
+  }
+  assert.ok(!JSON.stringify(r.body).includes(TEST_TMDB_KEY));
+});
+
+test('TMDB details with little data produce no meaningless empty entries', async () => {
+  const r = await api('GET', '/api/admin/movies/777');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.film, { title: 'Obscure Short', year: null, director: null, genre: null, cast_members: null, poster_path: null });
+  assert.deepEqual(r.body.metadata, { tmdb_id: '777' });
+});
+
+test('TMDB errors are handled gracefully (bad id, unknown movie, rate limit, upstream failure)', async () => {
+  for (const id of ['abc', '0', '-5', '1.5', '99999999999']) {
+    assert.equal((await api('GET', `/api/admin/movies/${id}`)).status, 400, id);
+  }
+  const missing = await api('GET', '/api/admin/movies/424242');
+  assert.equal(missing.status, 404);
+  assert.match(missing.body.error, /not found/i);
+
+  const limited = await api('GET', '/api/admin/movies/429');
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('retry-after'), '12');
+  assert.match(limited.body.error, /rate limit/i);
+  const limitedSearch = await api('GET', '/api/admin/movies/search?q=ratelimit');
+  assert.equal(limitedSearch.status, 429);
+
+  const boom = await api('GET', '/api/admin/movies/500');
+  assert.equal(boom.status, 502);
+  assert.ok(!JSON.stringify(boom.body).includes(TEST_TMDB_KEY), 'upstream text is not relayed');
+  assert.equal(boom.headers.get('cache-control'), 'no-store');
+});
+
+test('an imported film (https poster + metadata) saves and persists via the existing film routes; review, rating and teaser stay as written', async () => {
+  const imp = (await api('GET', '/api/admin/movies/603')).body;
+  const created = await api('POST', '/api/admin/films', {
+    body: {
+      ...imp.film, metadata: { ...imp.metadata, watched_on: '2026-10-01' },
+      rating: 9, teaser: 'My own teaser.', review: 'My own review.', letterboxd_url: 'https://letterboxd.com/film/the-matrix/'
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.status, 'draft', 'importing never publishes');
+  const got = (await api('GET', `/api/admin/films/${created.body.id}`)).body;
+  assert.equal(got.title, 'The Matrix');
+  assert.equal(got.poster_path, 'https://image.tmdb.org/t/p/w500/matrix.jpg');
+  assert.deepEqual(got.genres, ['Action', 'Sci-Fi']);
+  assert.equal(got.cast.length, 10);
+  assert.equal(got.metadata.runtime, '136 min');
+  assert.equal(got.metadata.production_companies, 'Warner Bros. Pictures, Village Roadshow Pictures');
+  assert.equal(got.metadata.watched_on, '2026-10-01', 'manually added metadata coexists');
+  assert.equal(got.rating, 9);
+  assert.equal(got.teaser, 'My own teaser.');
+  assert.equal(got.review, 'My own review.');
+
+  // metadata stays editable: a partial update replaces it without touching personal content
+  const edited = await api('PUT', `/api/admin/films/${created.body.id}`, { body: { metadata: { ...got.metadata, tagline: 'Edited tagline' } } });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.metadata.tagline, 'Edited tagline');
+  assert.equal(edited.body.review, 'My own review.');
+  assert.equal((await api('DELETE', `/api/admin/films/${created.body.id}`)).status, 200);
+});
+
+test('admin form wires the TMDB search without leaking the key or letting Enter save', () => {
+  const adminHtml = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(__dirname, '..', 'admin.js'), 'utf8');
+  assert.match(adminJs, /\/api\/admin\/movies\/search\?q=/);
+  assert.match(adminJs, /id="tmdb-q"/);
+  assert.match(adminJs, /e\.key === 'Enter'[\s\S]{0,80}e\.preventDefault\(\)/, 'Enter in the search box is not a form submit');
+  assert.match(adminJs, /setTimeout\(\(\) => search\(q\), 300\)/, 'debounced');
+  assert.match(adminJs, /This product uses the TMDB API but is not endorsed or certified by/);
+  for (const text of [adminHtml, adminJs]) {
+    assert.ok(!text.includes(TEST_TMDB_KEY) && !/api_key|TMDB_API_KEY/.test(text), 'no TMDB key material in browser files');
+  }
 });
 
 // ---------- Deletes ----------

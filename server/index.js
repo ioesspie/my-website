@@ -16,6 +16,7 @@ const { publicRouter: publicProjects, adminRouter: adminProjects } = require('./
 const { publicRouter: publicAbout, adminRouter: adminAbout } = require('./routes/about');
 const { publicRouter: publicTracks, adminRouter: adminTracks } = require('./routes/tracks');
 const { publicRouter: publicSettings, adminRouter: adminSettings } = require('./routes/settings');
+const tmdbRoutes = require('./routes/tmdb');
 const uploadRoutes = require('./routes/upload');
 const { UPLOADS_DIR } = uploadRoutes;
 
@@ -115,6 +116,7 @@ app.use('/api/admin/about', adminAbout);
 app.use('/api/admin/tracks', adminTracks);
 app.use('/api/admin/settings', adminSettings);
 app.use('/api/admin/upload', uploadRoutes);
+app.use('/api/admin/movies', tmdbRoutes);       // optional TMDB lookup for the film form (needs TMDB_API_KEY)
 
 // Unknown API routes → JSON 404
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
