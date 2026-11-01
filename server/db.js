@@ -64,4 +64,14 @@ function runMigrations() {
   }
 }
 
-module.exports = { db, runMigrations, DB_PATH };
+/**
+ * Cleanly close the SQLite database connection if currently open.
+ */
+function closeDb() {
+  if (db && db.open) {
+    db.close();
+  }
+}
+
+module.exports = { db, runMigrations, DB_PATH, closeDb };
+

@@ -18,10 +18,50 @@ const PROJECT_SCHEMA = {
 };
 const PROJECT_COLUMNS = Object.keys(PROJECT_SCHEMA);
 
-function present(project) {
+function getProjectLinks(projectId) {
+  try {
+    return db.prepare(
+      'SELECT id, title, url, sort_order FROM project_links WHERE project_id = ? ORDER BY sort_order ASC, id ASC'
+    ).all(projectId);
+  } catch {
+    return [];
+  }
+}
+
+function getAllProjectLinksMap() {
+  const map = new Map();
+  try {
+    const rows = db.prepare(
+      'SELECT id, project_id, title, url, sort_order FROM project_links ORDER BY sort_order ASC, id ASC'
+    ).all();
+    for (const row of rows) {
+      if (!map.has(row.project_id)) map.set(row.project_id, []);
+      map.get(row.project_id).push({
+        id: row.id,
+        title: row.title,
+        url: row.url,
+        sort_order: row.sort_order
+      });
+    }
+  } catch {
+    // If table doesn't exist yet, return empty map
+  }
+  return map;
+}
+
+function present(project, linksMap = null) {
+  let links = linksMap ? (linksMap.get(project.id) || []) : getProjectLinks(project.id);
+  // Backwards compatibility fallback if project_links has no entries for an existing project
+  if (!links || links.length === 0) {
+    const fallback = [];
+    if (project.source_url) fallback.push({ id: 0, title: 'Source Code', url: project.source_url, sort_order: 0 });
+    if (project.live_url) fallback.push({ id: 0, title: 'Live Demo', url: project.live_url, sort_order: 1 });
+    if (fallback.length) links = fallback;
+  }
   return {
     ...project,
-    image_position: v.parseImagePosition(project.image_position)
+    image_position: v.parseImagePosition(project.image_position),
+    links
   };
 }
 
@@ -36,9 +76,10 @@ function badId(res) {
 // GET /api/projects
 publicRouter.get('/', (req, res) => {
   try {
+    const linksMap = getAllProjectLinksMap();
     const projects = db.prepare(
       "SELECT * FROM projects WHERE status = 'published' ORDER BY sort_order ASC, created_at DESC, id DESC"
-    ).all().map(present);
+    ).all().map(p => present(p, linksMap));
     res.json(projects);
   } catch (err) {
     console.error('Error fetching projects:', err);
@@ -68,8 +109,9 @@ publicRouter.get('/:id', (req, res) => {
 // GET /api/admin/projects — all projects including drafts
 adminRouter.get('/', (req, res) => {
   try {
+    const linksMap = getAllProjectLinksMap();
     const projects = db.prepare('SELECT * FROM projects ORDER BY sort_order ASC, updated_at DESC, id DESC').all();
-    res.json(projects.map(present));
+    res.json(projects.map(p => present(p, linksMap)));
   } catch (err) {
     console.error('Error fetching admin projects:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -92,12 +134,59 @@ adminRouter.post('/', (req, res) => {
     if (error) return res.status(400).json({ error });
     if (!data.title) return res.status(400).json({ error: 'Title is required' });
 
-    const cols = PROJECT_COLUMNS.filter(c => data[c] !== undefined);
-    const result = db.prepare(
-      `INSERT INTO projects (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
-    ).run(...cols.map(c => data[c]));
+    let links = null;
+    if ('links' in req.body) {
+      const linksRes = v.optProjectLinks(req.body.links);
+      if (linksRes.error) return res.status(400).json({ error: linksRes.error });
+      if (!linksRes.skip) links = linksRes.value;
+    }
 
-    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid);
+    // Keep source_url and live_url in sync with links for backwards compatibility
+    if (links && links.length) {
+      if (!data.source_url) {
+        const src = links.find(l => /source|code|repo/i.test(l.title)) || links[0];
+        if (src) data.source_url = src.url;
+      }
+      if (!data.live_url) {
+        const demo = links.find(l => /demo|live|site|game|page|app|video|showcase/i.test(l.title)) || (links.length > 1 ? links[1] : null);
+        if (demo && demo.url !== data.source_url) data.live_url = demo.url;
+      }
+    }
+
+    const cols = PROJECT_COLUMNS.filter(c => data[c] !== undefined);
+    const insertTx = db.transaction(() => {
+      const result = db.prepare(
+        `INSERT INTO projects (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+      ).run(...cols.map(c => data[c]));
+
+      const projectId = result.lastInsertRowid;
+
+      if (links) {
+        const linkInsert = db.prepare(
+          'INSERT INTO project_links (project_id, title, url, sort_order) VALUES (?, ?, ?, ?)'
+        );
+        links.forEach((l, idx) => {
+          linkInsert.run(projectId, l.title, l.url, l.sort_order ?? idx);
+        });
+      } else {
+        // Fallback: create default links from source_url / live_url if provided
+        const linkInsert = db.prepare(
+          'INSERT INTO project_links (project_id, title, url, sort_order) VALUES (?, ?, ?, ?)'
+        );
+        let order = 0;
+        if (data.source_url) {
+          linkInsert.run(projectId, 'Source Code', data.source_url, order++);
+        }
+        if (data.live_url) {
+          linkInsert.run(projectId, 'Live Demo', data.live_url, order++);
+        }
+      }
+
+      return projectId;
+    });
+
+    const newId = insertTx();
+    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(newId);
     res.status(201).json(present(project));
   } catch (err) {
     console.error('Error creating project:', err);
@@ -117,12 +206,43 @@ adminRouter.put('/:id', (req, res) => {
     if (error) return res.status(400).json({ error });
     if ('title' in data && !data.title) return res.status(400).json({ error: 'Title cannot be empty' });
 
-    const cols = Object.keys(data);
-    if (cols.length) {
-      db.prepare(
-        `UPDATE projects SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`
-      ).run(...cols.map(c => data[c]), id);
+    let links = null;
+    let hasLinksField = false;
+    if ('links' in req.body) {
+      hasLinksField = true;
+      const linksRes = v.optProjectLinks(req.body.links);
+      if (linksRes.error) return res.status(400).json({ error: linksRes.error });
+      if (!linksRes.skip) links = linksRes.value;
     }
+
+    // Keep source_url and live_url in sync if links array is explicitly updated
+    if (hasLinksField && links !== null) {
+      const src = links.find(l => /source|code|repo/i.test(l.title)) || (links.length ? links[0] : null);
+      data.source_url = src ? src.url : null;
+      const demo = links.find(l => /demo|live|site|game|page|app|video|showcase/i.test(l.title)) || (links.length > 1 ? links[1] : null);
+      data.live_url = demo ? demo.url : null;
+    }
+
+    const updateTx = db.transaction(() => {
+      const cols = Object.keys(data);
+      if (cols.length) {
+        db.prepare(
+          `UPDATE projects SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`
+        ).run(...cols.map(c => data[c]), id);
+      }
+
+      if (hasLinksField && links !== null) {
+        db.prepare('DELETE FROM project_links WHERE project_id = ?').run(id);
+        const linkInsert = db.prepare(
+          'INSERT INTO project_links (project_id, title, url, sort_order) VALUES (?, ?, ?, ?)'
+        );
+        links.forEach((l, idx) => {
+          linkInsert.run(id, l.title, l.url, l.sort_order ?? idx);
+        });
+      }
+    });
+
+    updateTx();
     res.json(present(db.prepare('SELECT * FROM projects WHERE id = ?').get(id)));
   } catch (err) {
     console.error('Error updating project:', err);
@@ -158,4 +278,3 @@ adminRouter.delete('/:id', (req, res) => {
 });
 
 module.exports = { publicRouter, adminRouter };
-

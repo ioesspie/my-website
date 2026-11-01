@@ -4,7 +4,7 @@ const express = require('express');
 const session = require('express-session');
 const path = require('path');
 
-const { db, runMigrations, DB_PATH } = require('./db');
+const { db, runMigrations, DB_PATH, closeDb } = require('./db');
 const SQLiteSessionStore = require('./sessionStore');
 const requireAdmin = require('./middleware/requireAdmin');
 
@@ -39,6 +39,7 @@ console.log('Database ready.\n');
 // --- Express App ---
 const app = express();
 const PORT = process.env.PORT || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
 
 app.disable('x-powered-by');
 if (IS_PROD) app.set('trust proxy', 1); // behind Render/Railway/Fly HTTPS proxy
@@ -130,8 +131,52 @@ app.use((err, req, res, next) => {
 });
 
 // --- Start Server ---
-app.listen(PORT, () => {
-  console.log(`🎵 Ioesspie's Hi-Fi Portfolio server running at http://localhost:${PORT}`);
-  console.log(`   API base:     http://localhost:${PORT}/api`);
+const server = app.listen(PORT, HOST, () => {
+  console.log(`🎵 Ioesspie's Hi-Fi Portfolio server running at http://${HOST}:${PORT}`);
+  console.log(`   API base:     http://${HOST}:${PORT}/api`);
+  console.log(`   Listening on: ${HOST}:${PORT}`);
   console.log('');
 });
+
+// --- Graceful Shutdown ---
+let isShuttingDown = false;
+
+function gracefulShutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+
+  // Force exit after timeout if connections do not close in time
+  const forceExitTimer = setTimeout(() => {
+    console.error('Graceful shutdown timed out after 10s. Forcing exit.');
+    try { closeDb(); } catch (e) { /* ignore */ }
+    process.exit(1);
+  }, 10000);
+  forceExitTimer.unref();
+
+  // Close idle keep-alive sockets immediately while allowing in-flight requests to complete
+  if (typeof server.closeIdleConnections === 'function') {
+    server.closeIdleConnections();
+  }
+
+  // Stop accepting new connections and finish existing ones
+  server.close((err) => {
+    clearTimeout(forceExitTimer);
+    if (err) {
+      console.error('Error closing HTTP server:', err);
+    } else {
+      console.log('HTTP server closed.');
+    }
+    try {
+      closeDb();
+      console.log('Database connection closed.');
+    } catch (dbErr) {
+      console.error('Error closing database:', dbErr);
+    }
+    process.exit(err ? 1 : 0);
+  });
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+

@@ -11,6 +11,7 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "seed": "node server/seed.js",
+    "import-defaults": "node server/importDefaults.js",
     "set-password": "node server/setPassword.js",
     "test": "node --test server/test.js"
   },

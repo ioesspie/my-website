@@ -166,6 +166,15 @@ input:focus, select:focus, textarea:focus { border-color: var(--amber); outline:
 .project-card .actions { margin: 0; align-self: center; }
 .badge.tech { color: var(--amber); border-color: rgba(240,168,48,.45); background: rgba(240,168,48,.12); text-transform: none; }
 
+/* Project Links */
+.project-links-list { display: flex; flex-direction: column; gap: .6rem; margin-bottom: .75rem; }
+.project-link-row { display: grid; grid-template-columns: minmax(130px, 1.2fr) minmax(180px, 2fr) auto; gap: .65rem; align-items: flex-end; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: .65rem .8rem; }
+.project-link-row .link-actions { display: flex; align-items: center; gap: .35rem; justify-content: flex-end; padding-bottom: 2px; }
+@media (max-width: 640px) {
+  .project-link-row { grid-template-columns: 1fr; gap: .5rem; }
+  .project-link-row .link-actions { justify-content: flex-start; }
+}
+
 /* Music */
 .track { display: flex; gap: .9rem; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem; margin-bottom: .8rem; flex-wrap: wrap; }
 .track.is-current { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(212,175,55,.4); }

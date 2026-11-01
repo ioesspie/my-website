@@ -1676,6 +1676,19 @@
     }
   }
 
+  function getLinkIconClass(title, url) {
+    const t = (title || '').toLowerCase();
+    const u = (url || '').toLowerCase();
+    if (t.includes('github') || u.includes('github.com')) return 'fa-brands fa-github';
+    if (t.includes('itch.io') || t.includes('itch') || u.includes('itch.io')) return 'fa-brands fa-itch-io';
+    if (t.includes('youtube') || u.includes('youtube.com') || u.includes('youtu.be')) return 'fa-brands fa-youtube';
+    if (t.includes('instagram') || u.includes('instagram.com')) return 'fa-brands fa-instagram';
+    if (t.includes('doc') || u.includes('docs.google.com')) return 'fa-solid fa-file-lines';
+    if (t.includes('code') || t.includes('repo') || t.includes('source')) return 'fa-solid fa-code';
+    if (t.includes('demo') || t.includes('play') || t.includes('game') || t.includes('live') || t.includes('app')) return 'fa-solid fa-play';
+    return 'fa-solid fa-arrow-up-right-from-square';
+  }
+
   function drawProjects() {
     const el = $('#project-list');
     if (!projects.length) {
@@ -1692,11 +1705,16 @@
             ${p.tech_stack ? `<span class="badge tech">${esc(p.tech_stack)}</span>` : ''}
           </h3>
           <p class="muted small">${esc(p.description || 'No description')}</p>
-          ${(p.source_url || p.live_url) ? `
+          ${(p.links && p.links.length) ? `
+            <div class="links">
+              ${p.links.map(l => `
+                <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><i class="${esc(getLinkIconClass(l.title, l.url))}" aria-hidden="true"></i> ${esc(l.title)}</a>
+              `).join('')}
+            </div>` : ((p.source_url || p.live_url) ? `
             <div class="links">
               ${p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-code" aria-hidden="true"></i> Source Code</a>` : ''}
               ${p.live_url ? `<a href="${esc(p.live_url)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Live Demo</a>` : ''}
-            </div>` : ''}
+            </div>` : '')}
         </div>
         <div class="actions">
           <button class="btn small" data-pact="${p.status === 'published' ? 'unpublish' : 'publish'}" data-id="${p.id}">${p.status === 'published' ? 'Unpublish' : 'Publish'}</button>
@@ -1737,10 +1755,18 @@
 
   function openProjectForm(p) {
     if (pf && !closeProjectForm()) return;
+    let initialLinks = [];
+    if (p && Array.isArray(p.links) && p.links.length) {
+      initialLinks = p.links.map(l => ({ title: l.title || '', url: l.url || '' }));
+    } else if (p && (p.source_url || p.live_url)) {
+      if (p.source_url) initialLinks.push({ title: 'Source Code', url: p.source_url });
+      if (p.live_url) initialLinks.push({ title: 'Live Demo', url: p.live_url });
+    }
     pf = {
       id: p ? p.id : null,
       image: p ? (p.image_path || null) : null,
-      imagePosition: p ? (p.image_position ? normalizePosForConfig('project_image', p.image_position) : null) : null
+      imagePosition: p ? (p.image_position ? normalizePosForConfig('project_image', p.image_position) : null) : null,
+      links: initialLinks
     };
     $('#project-form-wrap').innerHTML = `
       <form id="project-form" class="panel" novalidate aria-labelledby="pf-h">
@@ -1756,8 +1782,14 @@
             </select>
           </div>
           <div class="field"><label for="pf-order">Display order</label><input id="pf-order" type="number" step="1" value="${esc(p && p.sort_order != null ? p.sort_order : projects.length + 1)}"><p class="hint">Lower numbers appear first.</p></div>
-          <div class="field"><label for="pf-source">Source code URL</label><input id="pf-source" type="url" placeholder="https://github.com/…" value="${esc(p ? p.source_url || '' : '')}"></div>
-          <div class="field"><label for="pf-live">Live demo URL</label><input id="pf-live" type="url" placeholder="https://…" value="${esc(p ? p.live_url || '' : '')}"></div>
+        </div>
+        <div class="field">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.4rem;">
+            <label style="margin:0; font-weight:600;">Project Links</label>
+            <button type="button" class="btn small" id="pf-add-link"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add link</button>
+          </div>
+          <p class="hint" style="margin-top:0; margin-bottom:.65rem;">Add external project links (e.g. Source Code, Live Demo, Documentation, YouTube Demo, itch.io Page).</p>
+          <div id="pf-links-list" class="project-links-list"></div>
         </div>
         <div class="field"><label for="pf-desc">Description</label><textarea id="pf-desc" rows="4" maxlength="20000">${esc(p ? p.description || '' : '')}</textarea></div>
         <div class="field"><span class="label">Project image <span class="muted small">(optional)</span></span>
@@ -1781,10 +1813,94 @@
       </form>`;
     const form = $('#project-form');
     drawProjectImage();
+    drawProjectLinks();
     form.addEventListener('input', () => setDirty(true));
     form.addEventListener('change', () => setDirty(true));
     form.addEventListener('submit', e => { e.preventDefault(); guard(saveProject)(); });
     $('#pf-cancel').addEventListener('click', () => closeProjectForm());
+
+    function syncLinksFromDom() {
+      const rows = $$('#pf-links-list .project-link-row');
+      const updated = [];
+      rows.forEach(r => {
+        const titleEl = r.querySelector('.link-title');
+        const urlEl = r.querySelector('.link-url');
+        updated.push({
+          title: titleEl ? titleEl.value : '',
+          url: urlEl ? urlEl.value : ''
+        });
+      });
+      pf.links = updated;
+    }
+
+    function drawProjectLinks() {
+      const container = $('#pf-links-list');
+      if (!container) return;
+      if (!pf.links.length) {
+        container.innerHTML = `
+          <div class="empty muted small" style="padding:.75rem; border:1px dashed var(--line); border-radius:var(--radius); text-align:center;">
+            No links added yet. Click &ldquo;+ Add link&rdquo; above to attach links to this project.
+          </div>`;
+        return;
+      }
+      container.innerHTML = pf.links.map((link, i) => `
+        <div class="project-link-row" data-idx="${i}">
+          <div class="field" style="margin:0;">
+            <label class="small" for="pf-link-title-${i}">Label / Title</label>
+            <input type="text" id="pf-link-title-${i}" class="link-title" maxlength="200" placeholder="e.g. Documentation" value="${esc(link.title)}">
+          </div>
+          <div class="field" style="margin:0;">
+            <label class="small" for="pf-link-url-${i}">URL</label>
+            <input type="url" id="pf-link-url-${i}" class="link-url" maxlength="2000" placeholder="https://..." value="${esc(link.url)}">
+          </div>
+          <div class="link-actions">
+            <button type="button" class="btn small icon" data-link-act="up" data-idx="${i}" title="Move up" ${i === 0 ? 'disabled' : ''} aria-label="Move link up"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>
+            <button type="button" class="btn small icon" data-link-act="down" data-idx="${i}" title="Move down" ${i === pf.links.length - 1 ? 'disabled' : ''} aria-label="Move link down"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>
+            <button type="button" class="btn small danger icon" data-link-act="remove" data-idx="${i}" title="Remove link" aria-label="Remove link"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    $('#pf-add-link').addEventListener('click', () => {
+      syncLinksFromDom();
+      pf.links.push({ title: '', url: '' });
+      setDirty(true);
+      drawProjectLinks();
+      const lastInput = $(`#pf-link-title-${pf.links.length - 1}`);
+      if (lastInput) lastInput.focus();
+    });
+
+    $('#pf-links-list').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-link-act]');
+      if (!btn) return;
+      const act = btn.getAttribute('data-link-act');
+      const idx = Number(btn.getAttribute('data-idx'));
+      if (Number.isNaN(idx) || idx < 0 || idx >= pf.links.length) return;
+
+      syncLinksFromDom();
+      if (act === 'up' && idx > 0) {
+        const tmp = pf.links[idx];
+        pf.links[idx] = pf.links[idx - 1];
+        pf.links[idx - 1] = tmp;
+        setDirty(true);
+        drawProjectLinks();
+        const focusInput = $(`#pf-link-title-${idx - 1}`);
+        if (focusInput) focusInput.focus();
+      } else if (act === 'down' && idx < pf.links.length - 1) {
+        const tmp = pf.links[idx];
+        pf.links[idx] = pf.links[idx + 1];
+        pf.links[idx + 1] = tmp;
+        setDirty(true);
+        drawProjectLinks();
+        const focusInput = $(`#pf-link-title-${idx + 1}`);
+        if (focusInput) focusInput.focus();
+      } else if (act === 'remove') {
+        pf.links.splice(idx, 1);
+        setDirty(true);
+        drawProjectLinks();
+      }
+    });
 
     async function editProjectImgPos(isNewUpload = false) {
       if (!pf.image) return;
@@ -1846,7 +1962,7 @@
   }
 
   function validHttpUrl(u) {
-    if (!u) return true;
+    if (!u) return false;
     try {
       const parsed = new URL(u);
       return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -1856,22 +1972,56 @@
   async function saveProject() {
     const v = id => $(id).value.trim();
     const orderVal = v('#pf-order');
+
+    const linkRows = $$('#pf-links-list .project-link-row');
+    const links = [];
+    const linkErrors = [];
+    linkRows.forEach((row, i) => {
+      const titleInput = row.querySelector('.link-title');
+      const urlInput = row.querySelector('.link-url');
+      const title = titleInput ? titleInput.value.trim() : '';
+      const url = urlInput ? urlInput.value.trim() : '';
+
+      // Skip completely blank rows if user added a row but entered nothing
+      if (!title && !url) return;
+
+      if (!title) {
+        linkErrors.push(`Link #${i + 1} requires a label/title.`);
+      } else if (title.length > 200) {
+        linkErrors.push(`Link #${i + 1} label must be at most 200 characters.`);
+      }
+
+      if (!url) {
+        linkErrors.push(`Link #${i + 1} ("${title || 'Untitled'}") requires a URL.`);
+      } else if (/^javascript:/i.test(url.trim())) {
+        linkErrors.push(`Link #${i + 1} ("${title}") uses an unsafe javascript: URL.`);
+      } else if (!validHttpUrl(url)) {
+        linkErrors.push(`Link #${i + 1} ("${title}") must be a valid http:// or https:// URL.`);
+      }
+
+      links.push({ title, url, sort_order: links.length });
+    });
+
+    const src = links.find(l => /source|code|repo/i.test(l.title)) || (links.length ? links[0] : null);
+    const demo = links.find(l => /demo|live|site|game|page|app|video|showcase/i.test(l.title)) || (links.length > 1 ? links[1] : null);
+
     const data = {
       title: v('#pf-title'),
       tech_stack: v('#pf-tech') || null,
       status: $('#pf-status').value,
       sort_order: orderVal === '' ? 0 : Number(orderVal),
-      source_url: v('#pf-source') || null,
-      live_url: v('#pf-live') || null,
+      source_url: src ? src.url : null,
+      live_url: demo ? demo.url : null,
       description: v('#pf-desc') || null,
       image_path: pf.image,
-      image_position: pf.image ? (pf.imagePosition || defaultPosForConfig('project_image')) : null
+      image_position: pf.image ? (pf.imagePosition || defaultPosForConfig('project_image')) : null,
+      links
     };
     const errs = [];
     if (!data.title) errs.push('Title is required.');
     if (!Number.isInteger(data.sort_order)) errs.push('Display order must be a whole number.');
-    if (data.source_url && !validHttpUrl(data.source_url)) errs.push('Source code URL must be a valid http:// or https:// URL.');
-    if (data.live_url && !validHttpUrl(data.live_url)) errs.push('Live demo URL must be a valid http:// or https:// URL.');
+    if (linkErrors.length) errs.push(...linkErrors);
+
     const box = $('#pf-errors');
     box.hidden = !errs.length;
     box.innerHTML = errs.length ? `<ul>${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '';

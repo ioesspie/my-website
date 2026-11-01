@@ -111,6 +111,40 @@ function optSortOrder(v) {
   return { value: n };
 }
 
+function optProjectLinks(v, field = 'links') {
+  if (v === undefined) return { skip: true };
+  if (v === null) return { value: [] };
+  if (!Array.isArray(v)) return { error: `${field} must be an array` };
+  const links = [];
+  for (let i = 0; i < v.length; i++) {
+    const item = v[i];
+    if (!item || typeof item !== 'object') {
+      return { error: `Link at index ${i} must be an object` };
+    }
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title) return { error: `Link at index ${i} requires a label` };
+    if (title.length > LIMITS.short) return { error: `Link label at index ${i} must be at most ${LIMITS.short} characters` };
+
+    const url = typeof item.url === 'string' ? item.url.trim() : '';
+    if (!url) return { error: `Link at index ${i} requires a URL` };
+    if (!/^https?:\/\/[^\s"'<>]+$/i.test(url) || url.length > 2000) {
+      return { error: `Link URL at index ${i} must be a valid http:// or https:// URL` };
+    }
+    try {
+      const u = new URL(url);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+        return { error: `Link URL at index ${i} must use http: or https:` };
+      }
+    } catch {
+      return { error: `Link URL at index ${i} is not a valid URL` };
+    }
+
+    const sortOrder = Number.isInteger(item.sort_order) ? item.sort_order : i;
+    links.push({ title, url, sort_order: sortOrder });
+  }
+  return { value: links };
+}
+
 const AUDIO_EXT = ['mp3', 'ogg', 'wav', 'flac', 'm4a'];
 const STREAMING_PAGES = /(youtube\.com|youtu\.be|spotify\.com|soundcloud\.com|music\.apple\.com|deezer\.com|tidal\.com)/i;
 
@@ -318,7 +352,7 @@ function validateContact(rawBody) {
 
 module.exports = {
   LIMITS, optText, optList, optYear, optRating, optStatus, optLetterboxd,
-  optMediaPath, optHttpUrl, optSortOrder, optAudioPath, optMetadata, optImagePosition, parseImagePosition,
+  optMediaPath, optHttpUrl, optSortOrder, optProjectLinks, optAudioPath, optMetadata, optImagePosition, parseImagePosition,
   applySchema, parseId, AUDIO_EXT,
   escapeHtml, isValidEmail, validateContact
 };

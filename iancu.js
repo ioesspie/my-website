@@ -307,13 +307,6 @@
 
         const shortDesc = getCardDescription(project);
 
-        const linksHTML = (project.source_url || project.live_url)
-          ? `<div class="flex flex-wrap items-center gap-3 text-xs" onclick="event.stopPropagation()">
-              ${project.source_url ? `<a href="${escapeHTML(project.source_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400/80 hover:text-amber-300 hover:underline flex items-center font-mono text-[11px]"><i class="fa-solid fa-code mr-1"></i> Source</a>` : ''}
-              ${project.live_url ? `<a href="${escapeHTML(project.live_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400/80 hover:text-amber-300 hover:underline flex items-center font-mono text-[11px]"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i> Demo</a>` : ''}
-            </div>`
-          : '';
-
         const techTagHTML = project.tech_stack
           ? `<span class="text-[9.5px] sm:text-[10px] font-mono bg-amber-500/10 text-amber-300/80 px-2 py-0.5 rounded border border-amber-500/20 flex-shrink-0 tracking-wide">${escapeHTML(project.tech_stack)}</span>`
           : '';
@@ -335,7 +328,7 @@
               ${shortDesc ? `<p class="project-card-desc text-zinc-300/85 text-xs sm:text-sm mt-2 leading-relaxed line-clamp-2 sm:line-clamp-3">${escapeHTML(shortDesc)}</p>` : ''}
             </div>
             <div class="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-zinc-700/30">
-              ${linksHTML || '<span class="text-[10px] font-mono text-zinc-500">Click to expand</span>'}
+              <span class="text-[10px] font-mono text-zinc-500">Click to expand</span>
               <span class="text-[10px] font-mono text-amber-400/60 group-hover:text-amber-300 group-hover:translate-x-0.5 transition-all flex items-center gap-1 flex-shrink-0 ml-auto">
                 <span>View Details</span>
                 <i class="fa-solid fa-arrow-right text-[8px]"></i>
@@ -1380,6 +1373,19 @@
       closeAnim.oncancel = finishClose;
     }
 
+    function getProjectLinkIcon(title, url) {
+      const t = (title || '').toLowerCase();
+      const u = (url || '').toLowerCase();
+      if (t.includes('github') || u.includes('github.com')) return 'fa-brands fa-github';
+      if (t.includes('itch.io') || t.includes('itch') || u.includes('itch.io')) return 'fa-brands fa-itch-io';
+      if (t.includes('youtube') || u.includes('youtube.com') || u.includes('youtu.be')) return 'fa-brands fa-youtube';
+      if (t.includes('instagram') || u.includes('instagram.com')) return 'fa-brands fa-instagram';
+      if (t.includes('doc') || u.includes('docs.google.com')) return 'fa-solid fa-file-lines';
+      if (t.includes('code') || t.includes('repo') || t.includes('source')) return 'fa-solid fa-code';
+      if (t.includes('demo') || t.includes('play') || t.includes('game') || t.includes('live') || t.includes('app')) return 'fa-solid fa-play';
+      return 'fa-solid fa-arrow-up-right-from-square';
+    }
+
     // --- FEATURED WORK / PROJECTS EXPANDED BUBBLE VIEW ---
     function openProjectModal(project, sourceCard) {
       if (!project) return;
@@ -1463,31 +1469,50 @@
         }
       }
 
-      // Populate Links
-      const sourceEl = document.getElementById("project-modal-source");
-      const liveEl = document.getElementById("project-modal-live");
-      let hasLinks = false;
-      if (sourceEl) {
-        if (project.source_url) {
-          sourceEl.href = project.source_url;
-          sourceEl.classList.remove("hidden");
-          hasLinks = true;
-        } else {
-          sourceEl.classList.add("hidden");
-        }
-      }
-      if (liveEl) {
-        if (project.live_url) {
-          liveEl.href = project.live_url;
-          liveEl.classList.remove("hidden");
-          hasLinks = true;
-        } else {
-          liveEl.classList.add("hidden");
-        }
-      }
+      // Populate Project Links
+      const linksContainer = document.getElementById("project-modal-links-container");
       const linksSection = document.getElementById("project-modal-links-section");
+
+      let resolvedLinks = [];
+      if (Array.isArray(project.links) && project.links.length) {
+        resolvedLinks = project.links.filter(l => l && l.url);
+      } else {
+        if (project.source_url) resolvedLinks.push({ title: "Source Code", url: project.source_url });
+        if (project.live_url) resolvedLinks.push({ title: "Live Demo", url: project.live_url });
+      }
+
+      if (linksContainer) {
+        linksContainer.innerHTML = "";
+        resolvedLinks.forEach(link => {
+          const a = document.createElement("a");
+          a.href = link.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.className = "inline-flex items-center gap-2 text-xs font-mono text-amber-400 hover:text-amber-300 hover:underline transition-colors group";
+          a.setAttribute("role", "link");
+          a.setAttribute("aria-label", `${link.title || "External Link"} (opens in a new tab)`);
+
+          const icon = document.createElement("i");
+          icon.className = `${getProjectLinkIcon(link.title, link.url)} text-[11px] text-amber-500/70 group-hover:text-amber-300 transition-colors flex-shrink-0`;
+          icon.setAttribute("aria-hidden", "true");
+
+          const textSpan = document.createElement("span");
+          textSpan.className = "truncate";
+          textSpan.innerText = link.title || "Link";
+
+          const extIcon = document.createElement("i");
+          extIcon.className = "fa-solid fa-arrow-up-right-from-square text-[9px] opacity-40 group-hover:opacity-100 transition-opacity ml-auto flex-shrink-0";
+          extIcon.setAttribute("aria-hidden", "true");
+
+          a.appendChild(icon);
+          a.appendChild(textSpan);
+          a.appendChild(extIcon);
+          linksContainer.appendChild(a);
+        });
+      }
+
       if (linksSection) {
-        if (hasLinks) {
+        if (resolvedLinks.length > 0) {
           linksSection.classList.remove("hidden");
         } else {
           linksSection.classList.add("hidden");
@@ -2393,4 +2418,5 @@
       window.openProjectModal = openProjectModal;
       window.closeProjectModal = closeProjectModal;
       window.getCardDescription = getCardDescription;
+      window.getProjectLinkIcon = getProjectLinkIcon;
     }

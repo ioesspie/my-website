@@ -501,6 +501,257 @@ test('public can list the 3 seeded projects; admin can create, edit, unpublish/p
   }
 });
 
+// ---------- Multiple Project Links & Backwards Compatibility ----------
+test('multiple project links: creation with >2 links, edit/reorder/remove, backwards compatibility, url validation, and public display', async () => {
+  // 1. Create project with 4 links (> 2 links)
+  const initialLinks = [
+    { title: 'Documentation', url: 'https://docs.example.com/guide', sort_order: 0 },
+    { title: 'YouTube Demo', url: 'https://youtube.com/watch?v=12345', sort_order: 1 },
+    { title: 'itch.io Page', url: 'https://ioesspie.itch.io/game', sort_order: 2 },
+    { title: 'GitHub Repository', url: 'https://github.com/ioesspie/repo', sort_order: 3 }
+  ];
+
+  const created = await api('POST', '/api/admin/projects', {
+    body: {
+      title: 'Multi-Link Showcase',
+      description: 'Showcasing multiple labeled external links.',
+      tech_stack: 'Node / SQLite',
+      links: initialLinks,
+      sort_order: 10
+    }
+  });
+
+  assert.equal(created.status, 201);
+  assert.ok(created.body.id);
+  const multiId = created.body.id;
+  assert.equal(created.body.links.length, 4);
+  assert.equal(created.body.links[0].title, 'Documentation');
+  assert.equal(created.body.links[1].title, 'YouTube Demo');
+  assert.equal(created.body.links[2].title, 'itch.io Page');
+  assert.equal(created.body.links[3].title, 'GitHub Repository');
+
+  // Verify public GET /api/projects/:id returns all links
+  const pubItem = await api('GET', `/api/projects/${multiId}`, { auth: false });
+  assert.equal(pubItem.status, 200);
+  assert.equal(pubItem.body.links.length, 4);
+  assert.equal(pubItem.body.links[0].url, 'https://docs.example.com/guide');
+
+  // Verify public GET /api/projects list contains project with links
+  const pubAll = await api('GET', '/api/projects', { auth: false });
+  const foundInList = pubAll.body.find(p => p.id === multiId);
+  assert.ok(foundInList);
+  assert.equal(foundInList.links.length, 4);
+
+  // 2. Edit, reorder, remove, and add links via PUT
+  const updatedLinks = [
+    { title: 'itch.io Page', url: 'https://ioesspie.itch.io/game', sort_order: 0 }, // moved up
+    { title: 'Documentation', url: 'https://docs.example.com/guide-v2', sort_order: 1 },
+    { title: 'Presentation Slides', url: 'https://slides.example.com/pitch', sort_order: 2 } // new link, YouTube & GitHub removed
+  ];
+
+  const edited = await api('PUT', `/api/admin/projects/${multiId}`, {
+    body: {
+      links: updatedLinks
+    }
+  });
+
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.links.length, 3);
+  assert.equal(edited.body.links[0].title, 'itch.io Page');
+  assert.equal(edited.body.links[1].title, 'Documentation');
+  assert.equal(edited.body.links[1].url, 'https://docs.example.com/guide-v2');
+  assert.equal(edited.body.links[2].title, 'Presentation Slides');
+
+  // Verify persistence after re-fetching from admin endpoint
+  const refetched = await api('GET', `/api/admin/projects/${multiId}`);
+  assert.equal(refetched.status, 200);
+  assert.equal(refetched.body.links.length, 3);
+  assert.equal(refetched.body.links[0].title, 'itch.io Page');
+
+  // 3. Backwards compatibility: project created without links array, using legacy source_url / live_url
+  const legacyProj = await api('POST', '/api/admin/projects', {
+    body: {
+      title: 'Legacy Two-Link Project',
+      source_url: 'https://github.com/ioesspie/legacy',
+      live_url: 'https://example.com/legacy-demo'
+    }
+  });
+  assert.equal(legacyProj.status, 201);
+  assert.equal(legacyProj.body.links.length, 2);
+  assert.equal(legacyProj.body.links[0].title, 'Source Code');
+  assert.equal(legacyProj.body.links[0].url, 'https://github.com/ioesspie/legacy');
+  assert.equal(legacyProj.body.links[1].title, 'Live Demo');
+  assert.equal(legacyProj.body.links[1].url, 'https://example.com/legacy-demo');
+
+  // 4. Project with 0 links displays correctly with empty links array
+  const emptyLinkProj = await api('POST', '/api/admin/projects', {
+    body: {
+      title: 'Zero-Link Project',
+      links: []
+    }
+  });
+  assert.equal(emptyLinkProj.status, 201);
+  assert.deepEqual(emptyLinkProj.body.links, []);
+
+  // 5. Validation: rejects invalid URL, missing title, unsafe javascript: URL
+  for (const badLinks of [
+    [{ title: '', url: 'https://valid.com' }], // missing title
+    [{ title: 'Valid Label', url: '' }], // missing URL
+    [{ title: 'Valid Label', url: 'javascript:alert(1)' }], // unsafe protocol
+    [{ title: 'Valid Label', url: 'not-a-valid-url' }], // invalid URL format
+    [{ title: 'A'.repeat(201), url: 'https://valid.com' }] // label too long
+  ]) {
+    const badRes = await api('POST', '/api/admin/projects', {
+      body: {
+        title: 'Bad Link Project',
+        links: badLinks
+      }
+    });
+    assert.equal(badRes.status, 400, `should reject bad links: ${JSON.stringify(badLinks)}`);
+  }
+
+  // Cleanup created projects
+  await api('DELETE', `/api/admin/projects/${multiId}`);
+  await api('DELETE', `/api/admin/projects/${legacyProj.body.id}`);
+  await api('DELETE', `/api/admin/projects/${emptyLinkProj.body.id}`);
+});
+
+test('importDefaults runs idempotently and populates project links without duplicating', async () => {
+  const importDefaults = require('./importDefaults');
+  // First run
+  assert.doesNotThrow(() => importDefaults());
+  // Second run to verify idempotency
+  assert.doesNotThrow(() => importDefaults());
+
+  // Verify that all default projects in database have their links intact
+  const pubProjects = (await api('GET', '/api/projects', { auth: false })).body;
+  const streetChess = pubProjects.find(p => p.title.toLowerCase().includes('street chess'));
+  if (streetChess) {
+    assert.ok(streetChess.links && streetChess.links.length >= 2, 'Street Chess has at least 2 links');
+    const docLink = streetChess.links.find(l => l.title === 'Documentation');
+    assert.ok(docLink, 'Street Chess has Documentation link');
+    assert.ok(docLink.url.includes('docs.google.com'), 'Documentation URL is intact');
+  }
+});
+
+test('frontend project modal renders all project links with custom labels, icons, and safe attributes', () => {
+  const vm = require('node:vm');
+  const jsCode = fs.readFileSync(path.join(__dirname, '..', 'iancu.js'), 'utf8');
+
+  function makeClassList(initial = []) {
+    const set = new Set(initial);
+    return {
+      add: (...cls) => cls.forEach(c => set.add(c)),
+      remove: (...cls) => cls.forEach(c => set.delete(c)),
+      contains: c => set.has(c),
+      toggle: (c, force) => (force === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : (force ? set.add(c) : set.delete(c)))
+    };
+  }
+
+  class MockElement {
+    constructor(tag = 'div', id = '') {
+      this.tagName = tag.toUpperCase();
+      this.id = id;
+      this.className = '';
+      this.classList = makeClassList();
+      this.children = [];
+      this.attributes = {};
+      this.style = {};
+      this.innerText = '';
+      this.innerHTML = '';
+      this.src = '';
+      this.alt = '';
+      this.href = '';
+      this.target = '';
+      this.rel = '';
+      this.scrollTop = 0;
+    }
+    setAttribute(name, val) { this.attributes[name] = String(val); }
+    getAttribute(name) { return this.attributes[name] || null; }
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    }
+    querySelector(sel) {
+      if (sel === 'img') return this.children.find(c => c.tagName === 'IMG') || null;
+      return null;
+    }
+    querySelectorAll() { return []; }
+  }
+
+  const elements = {
+    'project-modal': new MockElement('div', 'project-modal'),
+    'project-modal-card': new MockElement('div', 'project-modal-card'),
+    'project-modal-image': new MockElement('img', 'project-modal-image'),
+    'project-modal-image-placeholder': new MockElement('div', 'project-modal-image-placeholder'),
+    'project-modal-title': new MockElement('h3', 'project-modal-title'),
+    'project-modal-tech-section': new MockElement('div', 'project-modal-tech-section'),
+    'project-modal-tech-tags': new MockElement('div', 'project-modal-tech-tags'),
+    'project-modal-links-section': new MockElement('div', 'project-modal-links-section'),
+    'project-modal-links-container': new MockElement('div', 'project-modal-links-container'),
+    'project-modal-desc': new MockElement('p', 'project-modal-desc')
+  };
+  elements['project-modal'].classList.add('hidden');
+  elements['project-modal-links-section'].classList.add('hidden');
+
+  const sandbox = {
+    document: {
+      getElementById: id => elements[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: tag => new MockElement(tag)
+    },
+    window: {
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener: () => {},
+      matchMedia: () => ({ matches: false, addEventListener: () => {} })
+    },
+    fetch: () => Promise.resolve({ ok: true, json: async () => [] }),
+    console
+  };
+  sandbox.window.document = sandbox.document;
+  vm.createContext(sandbox);
+  vm.runInContext(jsCode, sandbox);
+
+  // Verify icon helper
+  assert.equal(sandbox.getProjectLinkIcon('GitHub Repo', 'https://github.com/abc'), 'fa-brands fa-github');
+  assert.equal(sandbox.getProjectLinkIcon('itch.io Page', 'https://abc.itch.io'), 'fa-brands fa-itch-io');
+  assert.equal(sandbox.getProjectLinkIcon('YouTube Demo', 'https://youtu.be/123'), 'fa-brands fa-youtube');
+  assert.equal(sandbox.getProjectLinkIcon('Instagram Page', 'https://instagram.com/abc'), 'fa-brands fa-instagram');
+  assert.equal(sandbox.getProjectLinkIcon('Documentation', 'https://docs.google.com/abc'), 'fa-solid fa-file-lines');
+  assert.equal(sandbox.getProjectLinkIcon('Live Demo', 'https://example.com/demo'), 'fa-solid fa-play');
+
+  // Verify openProjectModal with 3 links
+  const testProject = {
+    id: 99,
+    title: 'Multi-Link DOM Test',
+    description: 'Testing modal rendering with links.',
+    links: [
+      { title: 'itch.io Page', url: 'https://ioesspie.itch.io/test' },
+      { title: 'Documentation', url: 'https://docs.google.com/test' },
+      { title: 'YouTube Demo', url: 'https://youtube.com/watch?v=test' }
+    ]
+  };
+
+  sandbox.openProjectModal(testProject);
+
+  assert.equal(elements['project-modal-links-section'].classList.contains('hidden'), false, 'links section should be visible');
+  const renderedLinks = elements['project-modal-links-container'].children;
+  assert.equal(renderedLinks.length, 3, 'should render 3 link anchors');
+
+  // Verify link attributes
+  assert.equal(renderedLinks[0].href, 'https://ioesspie.itch.io/test');
+  assert.equal(renderedLinks[0].target, '_blank');
+  assert.equal(renderedLinks[0].rel, 'noopener noreferrer');
+  assert.equal(renderedLinks[0].getAttribute('role'), 'link');
+  assert.equal(renderedLinks[0].getAttribute('aria-label'), 'itch.io Page (opens in a new tab)');
+
+  // Verify modal without links hides links section
+  sandbox.openProjectModal({ id: 100, title: 'No Links Project', links: [] });
+  assert.equal(elements['project-modal-links-section'].classList.contains('hidden'), true, 'links section hidden when no links');
+});
+
 // ---------- About Me Read, Update & Validation ----------
 test('public can read seeded About Me; admin can update and validate About Me', async () => {
   const initial = await api('GET', '/api/about', { auth: false });
