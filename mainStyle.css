@@ -569,15 +569,17 @@
     }
 
     /* ==========================================================================
-       Film Review Modal — Desktop Two-Column & Mobile Responsive Layout
+       Film & Project Modals — Desktop Two-Column & Mobile Responsive Layout
        ========================================================================== */
 
     #film-modal,
+    #project-modal,
     #captcha-modal {
       will-change: opacity, backdrop-filter;
     }
 
     .film-modal-card,
+    .project-modal-card,
     .captcha-modal-card {
       background: linear-gradient(145deg, rgba(24, 18, 15, 0.98) 0%, rgba(14, 10, 9, 0.98) 100%);
       transform-origin: center center;
@@ -588,7 +590,18 @@
         0 0 0 1px rgba(245, 158, 11, 0.28);
     }
 
-    /* Mobile Layout (< 768px): Top section (poster + title) with full metadata and review below */
+    /* Project Card Specific Styling */
+    .project-card {
+      transition: border-color 0.25s ease, background-color 0.25s ease, transform 0.25s ease, box-shadow 0.25s ease;
+    }
+    .project-card:hover {
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 0 18px rgba(245, 158, 11, 0.12);
+    }
+    .project-card-desc {
+      line-height: 1.6;
+    }
+
+    /* Mobile Layout (< 768px): Top section with full metadata and review/desc below */
     @media (max-width: 767.98px) {
       .film-modal-card {
         display: grid;
@@ -604,8 +617,24 @@
         -webkit-overflow-scrolling: touch;
       }
 
+      .project-modal-card {
+        display: grid;
+        grid-template-columns: 110px minmax(0, 1fr);
+        grid-template-areas:
+          "image  header"
+          "meta   meta"
+          "desc   desc";
+        column-gap: 1rem;
+        row-gap: 0.85rem;
+        max-height: 85vh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
       .film-modal-col-left,
-      .film-modal-col-right {
+      .film-modal-col-right,
+      .project-modal-col-left,
+      .project-modal-col-right {
         display: contents;
       }
 
@@ -613,11 +642,17 @@
         grid-area: poster;
       }
 
-      .film-modal-header-col {
+      .project-modal-image-col {
+        grid-area: image;
+      }
+
+      .film-modal-header-col,
+      .project-modal-header-col {
         grid-area: header;
       }
 
-      .film-modal-meta-col {
+      .film-modal-meta-col,
+      .project-modal-meta-col {
         grid-area: meta;
         border-top: 1px solid rgba(120, 53, 15, 0.35);
         padding-top: 0.75rem;
@@ -629,17 +664,25 @@
         padding-top: 0.75rem;
       }
 
-      .film-modal-review-scroll {
+      .project-modal-desc-col {
+        grid-area: desc;
+        border-top: 1px solid rgba(120, 53, 15, 0.35);
+        padding-top: 0.75rem;
+      }
+
+      .film-modal-review-scroll,
+      .project-modal-desc-scroll {
         overflow-y: visible; /* on mobile, entire card scrolls naturally with finger momentum */
       }
 
-      #modal-review {
+      #modal-review,
+      #project-modal-desc {
         font-size: 0.9375rem; /* ~15px */
         line-height: 1.7;
       }
     }
 
-    /* Desktop Layout (>= 768px): Spacious Two-Column Experience with Maximized Review Space */
+    /* Desktop Layout (>= 768px): Spacious Two-Column Experience */
     @media (min-width: 768px) {
       .film-modal-card {
         display: flex;
@@ -657,7 +700,24 @@
         }
       }
 
-      /* Left Column: Poster & Neatly Organized Metadata */
+      /* Project Modal Card: Slightly shorter than Film Modal */
+      .project-modal-card {
+        display: flex;
+        flex-direction: row;
+        gap: 2rem;
+        height: 500px;
+        max-height: 82vh;
+        overflow: hidden;
+      }
+
+      @media (min-width: 1024px) {
+        .project-modal-card {
+          height: 540px;
+          gap: 2.5rem;
+        }
+      }
+
+      /* Left Column: Film Poster & Metadata */
       .film-modal-col-left {
         display: flex;
         flex-direction: column;
@@ -681,6 +741,37 @@
       }
 
       .film-modal-meta-col {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding-right: 0.5rem;
+        margin-top: 0.85rem;
+      }
+
+      /* Left Column: Project Image & Metadata */
+      .project-modal-col-left {
+        display: flex;
+        flex-direction: column;
+        width: 240px;
+        min-width: 240px;
+        max-width: 240px;
+        height: 100%;
+        overflow: hidden;
+      }
+
+      @media (min-width: 1024px) {
+        .project-modal-col-left {
+          width: 260px;
+          min-width: 260px;
+          max-width: 260px;
+        }
+      }
+
+      .project-modal-image-col {
+        flex-shrink: 0;
+      }
+
+      .project-modal-meta-col {
         flex: 1;
         min-height: 0;
         overflow-y: auto;
@@ -726,6 +817,45 @@
         font-size: 1rem; /* 16px */
         line-height: 1.75;
       }
+
+      /* Right Column: Project Title & Full Description */
+      .project-modal-col-right {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        min-height: 0;
+      }
+
+      .project-modal-header-col {
+        flex-shrink: 0;
+        padding-bottom: 0.5rem;
+        margin-bottom: 0.5rem;
+        border-bottom: 1px solid rgba(120, 53, 15, 0.35);
+      }
+
+      .project-modal-desc-col {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+
+      .project-modal-desc-scroll {
+        flex: 1;
+        min-height: 0;
+        height: 100%;
+        overflow-y: auto;
+        padding-right: 0.75rem;
+      }
+
+      #project-modal-desc {
+        font-size: 0.975rem;
+        line-height: 1.7;
+      }
     }
 
     /* Respect Reduced Motion Preferences */
@@ -736,6 +866,8 @@
       .panel-dock-btn,
       .film-modal-card,
       #film-modal,
+      .project-modal-card,
+      #project-modal,
       .captcha-modal-card,
       #captcha-modal {
         transition: none !important;

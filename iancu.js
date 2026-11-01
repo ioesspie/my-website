@@ -229,10 +229,52 @@
         if (res.ok) {
           projectsList = await res.json();
           renderProjects();
+
+          // If the project modal is currently open, refresh its image & positioning too
+          if (currentProjectId !== null && currentProjectId !== undefined) {
+            const openProject = projectsList.find(p => String(p.id) === String(currentProjectId));
+            const imgEl = document.getElementById('project-modal-image');
+            if (openProject && imgEl && openProject.image_path) {
+              applyImagePosition(imgEl, openProject.image_position, 'modal');
+            }
+          }
         }
       } catch (err) {
         console.log('Could not load projects from API.');
       }
+    }
+
+    function getCardDescription(project) {
+      if (!project || !project.description) return '';
+      const desc = project.description.trim();
+
+      // Specifically curate Solomonaris for engaging 1-2 concise sentences
+      if (project.title && project.title.toLowerCase().includes('solomonaris')) {
+        return 'A 3D adventure game created in 72 hours for Vianu Game Jam 2023, featuring custom level design, narrative worldbuilding, and voice acting.';
+      }
+
+      // If description already has 1-2 short sentences without excessive length, preserve as-is
+      if (desc.length <= 160 && !desc.includes('\n\n')) {
+        return desc.replace(/\s+/g, ' ');
+      }
+
+      // Sentence boundary extraction for projects with longer descriptions
+      const sentences = desc.match(/[^.!?]+[.!?]+(\s|$)/g);
+      if (sentences && sentences.length > 0) {
+        let summary = sentences[0].trim();
+        if (sentences.length > 1 && (summary.length + sentences[1].trim().length) < 180) {
+          summary += ' ' + sentences[1].trim();
+        }
+        return summary;
+      }
+
+      if (desc.length > 150) {
+        const cut = desc.slice(0, 150);
+        const lastSpace = cut.lastIndexOf(' ');
+        return (lastSpace > 90 ? cut.slice(0, lastSpace) : cut) + '...';
+      }
+
+      return desc;
     }
 
     function renderProjects() {
@@ -245,30 +287,74 @@
         return;
       }
 
-      projectsList.forEach(project => {
+      projectsList.forEach((project, index) => {
         const card = document.createElement('div');
-        card.className = 'bg-zinc-800/60 p-4 rounded-xl border border-zinc-700/50 hover:border-amber-500/40 transition-colors flex gap-4';
+        card.className = 'project-card bg-zinc-800/80 p-5 sm:p-6 rounded-2xl border border-zinc-700/60 hover:border-amber-500/50 hover:bg-zinc-800/95 transition-all flex flex-col sm:flex-row gap-4 sm:gap-5 cursor-pointer group shadow-sm';
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        const projIdStr = String(project.id ?? index);
+        card.setAttribute('data-project-id', projIdStr);
+        if (project.title) card.setAttribute('data-project-title', project.title);
+        card.setAttribute('aria-label', `${project.title || 'Project'} details`);
+
+        card.onclick = () => openProjectModal(project, card);
+        card.onkeydown = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openProjectModal(project, card);
+          }
+        };
+
+        const shortDesc = getCardDescription(project);
 
         const linksHTML = (project.source_url || project.live_url)
-          ? `<div class="mt-3 flex flex-wrap gap-3 text-xs">
-              ${project.source_url ? `<a href="${escapeHTML(project.source_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400 hover:underline flex items-center"><i class="fa-solid fa-code mr-1"></i> Source Code</a>` : ''}
-              ${project.live_url ? `<a href="${escapeHTML(project.live_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400 hover:underline flex items-center"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i> Live Demo</a>` : ''}
+          ? `<div class="flex flex-wrap items-center gap-3 text-xs" onclick="event.stopPropagation()">
+              ${project.source_url ? `<a href="${escapeHTML(project.source_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400/80 hover:text-amber-300 hover:underline flex items-center font-mono text-[11px]"><i class="fa-solid fa-code mr-1"></i> Source</a>` : ''}
+              ${project.live_url ? `<a href="${escapeHTML(project.live_url)}" target="_blank" rel="noopener noreferrer" class="text-amber-400/80 hover:text-amber-300 hover:underline flex items-center font-mono text-[11px]"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i> Demo</a>` : ''}
+            </div>`
+          : '';
+
+        const techTagHTML = project.tech_stack
+          ? `<span class="text-[9.5px] sm:text-[10px] font-mono bg-amber-500/10 text-amber-300/80 px-2 py-0.5 rounded border border-amber-500/20 flex-shrink-0 tracking-wide">${escapeHTML(project.tech_stack)}</span>`
+          : '';
+
+        const imageHTML = project.image_path
+          ? `<div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl border border-zinc-700/80 flex-shrink-0 overflow-hidden shadow-md bg-zinc-900 self-start">
+              <img src="${escapeHTML(project.image_path)}" alt="${escapeHTML(project.title)}" class="w-full h-full object-cover" style="${getImagePositionStyle(project.image_position, 'card')}">
             </div>`
           : '';
 
         card.innerHTML = `
-          ${project.image_path ? `<div class="w-20 h-20 rounded-lg border border-zinc-700 flex-shrink-0 overflow-hidden"><img src="${escapeHTML(project.image_path)}" alt="${escapeHTML(project.title)}" class="w-full h-full object-cover" style="${getImagePositionStyle(project.image_position, 'card')}"></div>` : ''}
-          <div class="flex-1 min-w-0">
-            <div class="flex justify-between items-start gap-2">
-              <h3 class="font-bold text-amber-100 text-base">${escapeHTML(project.title)}</h3>
-              ${project.tech_stack ? `<span class="text-[10px] font-mono bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded border border-amber-500/30 flex-shrink-0">${escapeHTML(project.tech_stack)}</span>` : ''}
+          ${imageHTML}
+          <div class="flex-1 min-w-0 flex flex-col justify-between">
+            <div>
+              <div class="flex justify-between items-start gap-2">
+                <h3 class="font-bold text-amber-100 group-hover:text-amber-400 transition-colors text-base sm:text-lg leading-snug line-clamp-1">${escapeHTML(project.title)}</h3>
+                ${techTagHTML}
+              </div>
+              ${shortDesc ? `<p class="project-card-desc text-zinc-300/85 text-xs sm:text-sm mt-2 leading-relaxed line-clamp-2 sm:line-clamp-3">${escapeHTML(shortDesc)}</p>` : ''}
             </div>
-            ${project.description ? `<p class="text-zinc-400 text-xs mt-1 whitespace-pre-line">${escapeHTML(project.description)}</p>` : ''}
-            ${linksHTML}
+            <div class="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-zinc-700/30">
+              ${linksHTML || '<span class="text-[10px] font-mono text-zinc-500">Click to expand</span>'}
+              <span class="text-[10px] font-mono text-amber-400/60 group-hover:text-amber-300 group-hover:translate-x-0.5 transition-all flex items-center gap-1 flex-shrink-0 ml-auto">
+                <span>View Details</span>
+                <i class="fa-solid fa-arrow-right text-[8px]"></i>
+              </span>
+            </div>
           </div>
         `;
+
         const img = card.querySelector('img');
-        if (img) img.onerror = () => { (img.parentElement && img.parentElement !== card ? img.parentElement : img).remove(); };
+        if (img) {
+          img.onerror = () => {
+            if (img.parentElement && img.parentElement !== card) {
+              img.parentElement.remove();
+            } else {
+              img.remove();
+            }
+          };
+        }
+
         container.appendChild(card);
       });
     }
@@ -856,6 +942,10 @@
     let currentFilmCast = [];
     let isCastExpanded = false;
 
+    // --- FEATURED WORK / PROJECTS MODAL ---
+    let currentProjectCard = null;
+    let currentProjectId = null;
+
     function updateCastDisplay() {
       const castEl = document.getElementById("modal-cast");
       const toggleBtn = document.getElementById("modal-cast-toggle");
@@ -1216,6 +1306,309 @@
       if (!targetCard || !targetCard.isConnected) {
         if (currentFilmId !== null && currentFilmId !== undefined && typeof document.querySelector === "function") {
           targetCard = document.querySelector(`[data-film-id="${currentFilmId}"]`);
+        }
+      }
+      if (targetCard && targetCard.isConnected === false) {
+        targetCard = null;
+      }
+
+      const currRect = measureElementRect(modalCard);
+      const targetRect = targetCard ? measureElementRect(targetCard) : null;
+
+      const isVisibleOnScreen = targetRect &&
+        (targetRect.top + targetRect.height > 0) &&
+        (targetRect.top < (window.innerHeight || document.documentElement.clientHeight)) &&
+        (targetRect.left + targetRect.width > 0) &&
+        (targetRect.left < (window.innerWidth || document.documentElement.clientWidth));
+
+      let keyframes;
+      if (currRect && targetRect && isVisibleOnScreen) {
+        const dx = targetRect.cx - currRect.cx;
+        const dy = targetRect.cy - currRect.cy;
+        const sx = Math.max(0.05, targetRect.width / currRect.width);
+        const sy = Math.max(0.05, targetRect.height / currRect.height);
+        keyframes = [
+          {
+            transformOrigin: "center center",
+            transform: "translate3d(0, 0, 0) scale(1, 1)",
+            opacity: 1
+          },
+          {
+            transformOrigin: "center center",
+            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+            opacity: 0
+          }
+        ];
+      } else {
+        keyframes = [
+          {
+            transformOrigin: "center center",
+            transform: "translate3d(0, 0, 0) scale(1, 1)",
+            opacity: 1
+          },
+          {
+            transformOrigin: "center center",
+            transform: "translate3d(0, 16px, 0) scale(0.96)",
+            opacity: 0
+          }
+        ];
+      }
+
+      const closeAnim = modalCard.animate(keyframes, {
+        duration: PANEL_DURATION_MS,
+        easing: PANEL_EASING,
+        fill: "forwards"
+      });
+      modalCard._closeAnim = closeAnim;
+
+      if (typeof modalEl.animate === "function") {
+        const backdropAnim = modalEl.animate(
+          [
+            { opacity: 1 },
+            { opacity: 0 }
+          ],
+          {
+            duration: PANEL_DURATION_MS,
+            easing: PANEL_EASING,
+            fill: "forwards"
+          }
+        );
+        modalEl._backdropAnim = backdropAnim;
+      }
+
+      closeAnim.onfinish = finishClose;
+      closeAnim.oncancel = finishClose;
+    }
+
+    // --- FEATURED WORK / PROJECTS EXPANDED BUBBLE VIEW ---
+    function openProjectModal(project, sourceCard) {
+      if (!project) return;
+
+      const modalEl = document.getElementById("project-modal");
+      const modalCard = document.getElementById("project-modal-card");
+      if (!modalEl) return;
+
+      // Find sourceCard in grid if not passed directly
+      if (!sourceCard && typeof document.querySelector === "function") {
+        if (project.id !== undefined && project.id !== null) {
+          sourceCard = document.querySelector(`[data-project-id="${project.id}"]`);
+        }
+        if (!sourceCard && project.title) {
+          sourceCard = document.querySelector(`[data-project-title="${escapeHTML(project.title)}"]`);
+        }
+      }
+
+      currentProjectCard = sourceCard || null;
+      currentProjectId = project.id ?? null;
+
+      // Capture card position before revealing modal for smooth origin animation
+      const firstRect = sourceCard ? measureElementRect(sourceCard) : null;
+
+      if (modalCard) {
+        cancelElementFlip(modalCard);
+        if (modalCard._closeAnim) {
+          try { modalCard._closeAnim.cancel(); } catch (e) {}
+          modalCard._closeAnim = null;
+        }
+        modalCard._isClosing = false;
+      }
+
+      // Populate Image
+      const imgEl = document.getElementById("project-modal-image");
+      const placeholderEl = document.getElementById("project-modal-image-placeholder");
+      if (imgEl && placeholderEl) {
+        if (project.image_path) {
+          imgEl.src = project.image_path;
+          imgEl.alt = project.title || "Project preview";
+          applyImagePosition(imgEl, project.image_position, "modal");
+          imgEl.classList.remove("hidden");
+          placeholderEl.classList.add("hidden");
+          imgEl.onerror = () => {
+            imgEl.classList.add("hidden");
+            placeholderEl.classList.remove("hidden");
+          };
+        } else {
+          imgEl.classList.add("hidden");
+          placeholderEl.classList.remove("hidden");
+        }
+      }
+
+      // Populate Title
+      const titleEl = document.getElementById("project-modal-title");
+      if (titleEl) titleEl.innerText = project.title || "Untitled Project";
+
+      // Populate Tech Stack Tags
+      const techContainer = document.getElementById("project-modal-tech-tags");
+      const techSection = document.getElementById("project-modal-tech-section");
+      if (techContainer) {
+        techContainer.innerHTML = "";
+        if (project.tech_stack) {
+          const tags = project.tech_stack.split(/[,/]+/).map(t => t.trim()).filter(Boolean);
+          if (tags.length) {
+            tags.forEach(tag => {
+              const pill = document.createElement("span");
+              pill.className = "text-[10px] font-mono bg-amber-500/15 text-amber-300/90 px-2.5 py-0.5 rounded border border-amber-500/25";
+              pill.innerText = tag;
+              techContainer.appendChild(pill);
+            });
+          } else {
+            const pill = document.createElement("span");
+            pill.className = "text-[10px] font-mono bg-zinc-800 text-zinc-400 px-2.5 py-0.5 rounded border border-zinc-700";
+            pill.innerText = project.tech_stack;
+            techContainer.appendChild(pill);
+          }
+          if (techSection) techSection.classList.remove("hidden");
+        } else {
+          if (techSection) techSection.classList.add("hidden");
+        }
+      }
+
+      // Populate Links
+      const sourceEl = document.getElementById("project-modal-source");
+      const liveEl = document.getElementById("project-modal-live");
+      let hasLinks = false;
+      if (sourceEl) {
+        if (project.source_url) {
+          sourceEl.href = project.source_url;
+          sourceEl.classList.remove("hidden");
+          hasLinks = true;
+        } else {
+          sourceEl.classList.add("hidden");
+        }
+      }
+      if (liveEl) {
+        if (project.live_url) {
+          liveEl.href = project.live_url;
+          liveEl.classList.remove("hidden");
+          hasLinks = true;
+        } else {
+          liveEl.classList.add("hidden");
+        }
+      }
+      const linksSection = document.getElementById("project-modal-links-section");
+      if (linksSection) {
+        if (hasLinks) {
+          linksSection.classList.remove("hidden");
+        } else {
+          linksSection.classList.add("hidden");
+        }
+      }
+
+      // Populate Full Description
+      const descEl = document.getElementById("project-modal-desc");
+      if (descEl) {
+        descEl.innerText = project.description || "No project description provided.";
+      }
+
+      // Reset scroll position on description container and modal card
+      if (typeof document.querySelector === "function") {
+        const descScroll = document.querySelector(".project-modal-desc-scroll");
+        if (descScroll) descScroll.scrollTop = 0;
+      }
+      if (modalCard) modalCard.scrollTop = 0;
+
+      // Reveal modal
+      modalEl.classList.remove("hidden");
+      modalEl.classList.add("is-open");
+
+      // Smooth opening animation originating from the clicked project card
+      if (modalCard && firstRect && !prefersReducedMotion() && typeof modalCard.animate === "function") {
+        const lastRect = measureElementRect(modalCard);
+        if (lastRect) {
+          const dx = firstRect.cx - lastRect.cx;
+          const dy = firstRect.cy - lastRect.cy;
+          const sx = Math.max(0.05, firstRect.width / lastRect.width);
+          const sy = Math.max(0.05, firstRect.height / lastRect.height);
+
+          const openAnim = modalCard.animate(
+            [
+              {
+                transformOrigin: "center center",
+                transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+                opacity: 0.2
+              },
+              {
+                transformOrigin: "center center",
+                transform: "translate3d(0, 0, 0) scale(1, 1)",
+                opacity: 1
+              }
+            ],
+            {
+              duration: PANEL_DURATION_MS,
+              easing: PANEL_EASING,
+              fill: "forwards"
+            }
+          );
+          modalCard._flipAnim = openAnim;
+
+          if (typeof modalEl.animate === "function") {
+            const backdropAnim = modalEl.animate(
+              [
+                { opacity: 0 },
+                { opacity: 1 }
+              ],
+              {
+                duration: PANEL_DURATION_MS,
+                easing: PANEL_EASING,
+                fill: "forwards"
+              }
+            );
+            modalEl._backdropAnim = backdropAnim;
+          }
+        }
+      }
+    }
+
+    function closeProjectModal() {
+      const modalEl = document.getElementById("project-modal");
+      const modalCard = document.getElementById("project-modal-card");
+      if (!modalEl || modalEl.classList.contains("hidden")) return;
+      if (modalCard && modalCard._isClosing) return;
+
+      const finishClose = () => {
+        if (modalCard) {
+          modalCard._isClosing = false;
+          if (modalCard._closeAnim) {
+            try { modalCard._closeAnim.cancel(); } catch (e) {}
+            modalCard._closeAnim = null;
+          }
+          if (modalCard._flipAnim) {
+            try { modalCard._flipAnim.cancel(); } catch (e) {}
+            modalCard._flipAnim = null;
+          }
+        }
+        if (modalEl._backdropAnim) {
+          try { modalEl._backdropAnim.cancel(); } catch (e) {}
+          modalEl._backdropAnim = null;
+        }
+        modalEl.classList.add("hidden");
+        modalEl.classList.remove("is-open");
+        currentProjectCard = null;
+        currentProjectId = null;
+      };
+
+      if (!modalCard || prefersReducedMotion() || typeof modalCard.animate !== "function") {
+        finishClose();
+        return;
+      }
+
+      modalCard._isClosing = true;
+
+      // Cancel any ongoing animations on card or backdrop
+      if (modalCard._flipAnim) {
+        try { modalCard._flipAnim.cancel(); } catch (e) {}
+        modalCard._flipAnim = null;
+      }
+      if (modalEl._backdropAnim) {
+        try { modalEl._backdropAnim.cancel(); } catch (e) {}
+        modalEl._backdropAnim = null;
+      }
+
+      // Find current live rect of source card in grid (accounting for grid scroll!)
+      let targetCard = currentProjectCard;
+      if (!targetCard || !targetCard.isConnected) {
+        if (currentProjectId !== null && currentProjectId !== undefined && typeof document.querySelector === "function") {
+          targetCard = document.querySelector(`[data-project-id="${currentProjectId}"]`);
         }
       }
       if (targetCard && targetCard.isConnected === false) {
@@ -1897,6 +2290,12 @@
           return;
         }
 
+        const projectModal = document.getElementById("project-modal");
+        if (projectModal && !projectModal.classList.contains("hidden")) {
+          closeProjectModal();
+          return;
+        }
+
         const filmModal = document.getElementById("film-modal");
         if (filmModal && !filmModal.classList.contains("hidden")) {
           closeModal();
@@ -1915,6 +2314,15 @@
         captchaModal.addEventListener("click", (e) => {
           if (e.target === captchaModal) {
             closeCaptchaModal();
+          }
+        });
+      }
+
+      const projectModal = document.getElementById("project-modal");
+      if (projectModal) {
+        projectModal.addEventListener("click", (e) => {
+          if (e.target === projectModal) {
+            closeProjectModal();
           }
         });
       }
@@ -1979,4 +2387,10 @@
       }
 
       window.addEventListener("resize", syncBubbleHeights);
+    }
+
+    if (typeof window !== "undefined") {
+      window.openProjectModal = openProjectModal;
+      window.closeProjectModal = closeProjectModal;
+      window.getCardDescription = getCardDescription;
     }
