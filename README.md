@@ -69,7 +69,8 @@ Public (read-only, no login): only published reviews are returned.
 | GET | `/api/tracks` |
 | GET | `/api/tracks/current` |
 | GET | `/api/settings` |
-| POST | `/api/contact` (`{ "name", "email", "message" }`) |
+| GET | `/api/contact/config` |
+| POST | `/api/contact` (`{ "name", "email", "message", "turnstileToken" }`) |
 
 Auth:
 
@@ -149,25 +150,34 @@ curl -b cookies.txt -H 'Content-Type: application/json' \
 curl -b cookies.txt -X PUT http://localhost:3000/api/admin/tracks/1/set-current
 ```
 
-## Contact form email delivery (Resend)
+## Contact form email delivery & Cloudflare Turnstile CAPTCHA
 
-The contact form on the portfolio submits `POST /api/contact` to the Express backend, which
-validates the visitor's name, email, and message, enforces rate limiting and honeypot anti-spam
-checks, and sends the email via the [Resend](https://resend.com) HTTP API.
+When a visitor presses **Send Transmission** in the Contact section, the form validates their inputs,
+saves their draft, and opens a retro-styled verification modal. The visitor is verified through
+**Cloudflare Turnstile**'s managed mode without intrusive puzzles. Upon verification, the frontend
+submits `POST /api/contact` to the Express backend, which:
+
+1. Validates the visitor's name, email, and message.
+2. Rejects spam bots filling the hidden honeypot field.
+3. Enforces an in-memory rate limit (5 attempts per IP per 15 minutes).
+4. Verifies the Turnstile token with Cloudflare's Siteverify API (`https://challenges.cloudflare.com/turnstile/v0/siteverify`).
+5. Transmits the email safely to `ianculjelea@gmail.com` via the [Resend](https://resend.com) HTTP API with Reply-To set to the visitor.
 
 Configure these variables in `.env` (or your hosting provider's environment settings):
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `RESEND_API_KEY` | Yes | — | Your secret Resend API key (`re_...`). Never expose this in frontend code or Git. |
-| `CONTACT_FROM_EMAIL` | Optional | `Portfolio Contact <onboarding@resend.dev>` | Sender address authorized in your Resend account (either `onboarding@resend.dev` for testing to your own Resend account email, or an address on your verified custom domain). |
+| `RESEND_API_KEY` | Yes | — | Your secret Resend API key (`re_...`). Kept secret on backend only. |
+| `CONTACT_FROM_EMAIL` | Optional | `Portfolio Contact <onboarding@resend.dev>` | Sender address authorized in your Resend account. |
 | `CONTACT_TO_EMAIL` | Optional | `ianculjelea@gmail.com` | Fixed recipient email address where contact messages are delivered. |
+| `TURNSTILE_SITE_KEY` | Optional | `1x00000000000000000000AA` | Public Cloudflare Turnstile site key (managed mode). Defaults to Cloudflare's testing pass key. |
+| `TURNSTILE_SECRET_KEY` | Optional | `1x0000000000000000000000000000000AA` | Secret Cloudflare Turnstile key for server-side siteverify. Defaults to Cloudflare's testing pass secret. |
 
 ## Deploying later
 
 Any host that runs Node and has a **persistent disk** (Render, Railway, Fly.io, a VPS).
 Set `NODE_ENV=production`, a fresh `SESSION_SECRET`, `RESEND_API_KEY`, `CONTACT_FROM_EMAIL`,
-and `CONTACT_TO_EMAIL`, serve over HTTPS, and mount the persistent disk for `data/` and `uploads/`
+`CONTACT_TO_EMAIL`, `TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY`, serve over HTTPS, and mount the persistent disk for `data/` and `uploads/`
 (or point `DB_PATH` / `UPLOADS_DIR` at it).
 Hosts with ephemeral filesystems (e.g. free tiers without a disk, serverless) will lose data on redeploy.
 

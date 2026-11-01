@@ -148,6 +148,84 @@ function optMetadata(v) {
   return { value: json };
 }
 
+function normalizeSinglePos(p, field) {
+  if (typeof p !== 'object' || Array.isArray(p) || p === null) {
+    return { error: `${field} must be a position object` };
+  }
+  const keys = Object.keys(p);
+  if (!keys.length || keys.some(k => k !== 'x' && k !== 'y' && k !== 'zoom')) {
+    return { error: `${field} contains invalid keys` };
+  }
+  const x = p.x === undefined ? 50 : Number(p.x);
+  const y = p.y === undefined ? 50 : Number(p.y);
+  const zoom = p.zoom === undefined ? 1 : Number(p.zoom);
+  if (typeof p.x === 'boolean' || !Number.isFinite(x) || x < 0 || x > 100) {
+    return { error: `${field}: x must be a number between 0 and 100` };
+  }
+  if (typeof p.y === 'boolean' || !Number.isFinite(y) || y < 0 || y > 100) {
+    return { error: `${field}: y must be a number between 0 and 100` };
+  }
+  if (typeof p.zoom === 'boolean' || !Number.isFinite(zoom) || zoom < 1 || zoom > 5) {
+    return { error: `${field}: zoom must be a number between 1 and 5` };
+  }
+  return {
+    value: {
+      x: Math.round(x * 100) / 100,
+      y: Math.round(y * 100) / 100,
+      zoom: Math.round(zoom * 100) / 100
+    }
+  };
+}
+
+// Accepts either { x, y, zoom } or a per-context map { card: { x, y, zoom }, modal: { x, y, zoom } }
+function optImagePosition(v, field = 'image_position') {
+  if (v === undefined) return { skip: true };
+  if (v === null || v === '') return { value: null };
+  let obj = v;
+  if (typeof v === 'string') {
+    try { obj = JSON.parse(v); } catch { return { error: `${field} must be valid JSON` }; }
+  }
+  if (typeof obj !== 'object' || Array.isArray(obj) || obj === null) {
+    return { error: `${field} must be a position object` };
+  }
+  const keys = Object.keys(obj);
+  if (!keys.length) return { value: null };
+
+  // Direct { x, y, zoom } object
+  if ('x' in obj || 'y' in obj || 'zoom' in obj) {
+    const single = normalizeSinglePos(obj, field);
+    if (single.error) return single;
+    return { value: JSON.stringify(single.value) };
+  }
+
+  // Multi-context map { card: { x, y, zoom }, modal: { x, y, zoom }, ... }
+  const ALLOWED_CONTEXTS = new Set(['card', 'modal', 'still', 'player', 'disc', 'avatar']);
+  if (keys.length > 10) return { error: `${field} has too many contexts` };
+  const out = {};
+  for (const ctx of keys) {
+    if (!ALLOWED_CONTEXTS.has(ctx)) {
+      return { error: `${field} has invalid context key "${ctx}"` };
+    }
+    const single = normalizeSinglePos(obj[ctx], `${field}.${ctx}`);
+    if (single.error) return single;
+    out[ctx] = single.value;
+  }
+  const json = JSON.stringify(out);
+  if (json.length > 2000) return { error: `${field} is too large` };
+  return { value: json };
+}
+
+function parseImagePosition(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Apply a schema of { field: normalizerFn } to a body.
  * Returns { data, error }. Fields that are undefined in the body are omitted from data.
@@ -240,7 +318,8 @@ function validateContact(rawBody) {
 
 module.exports = {
   LIMITS, optText, optList, optYear, optRating, optStatus, optLetterboxd,
-  optMediaPath, optHttpUrl, optSortOrder, optAudioPath, optMetadata, applySchema, parseId, AUDIO_EXT,
+  optMediaPath, optHttpUrl, optSortOrder, optAudioPath, optMetadata, optImagePosition, parseImagePosition,
+  applySchema, parseId, AUDIO_EXT,
   escapeHtml, isValidEmail, validateContact
 };
 

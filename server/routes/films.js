@@ -16,6 +16,7 @@ const FILM_SCHEMA = {
   teaser: x => v.optText(x, v.LIMITS.teaser, 'teaser'),
   review: x => v.optText(x, v.LIMITS.review, 'review'),
   poster_path: x => v.optMediaPath(x, 'images', 'poster_path'),
+  poster_position: x => v.optImagePosition(x, 'poster_position'),
   letterboxd_url: v.optLetterboxd,
   status: v.optStatus,
   metadata: v.optMetadata
@@ -24,17 +25,26 @@ const FILM_COLUMNS = Object.keys(FILM_SCHEMA);
 
 const getImagesStmt = db.prepare('SELECT * FROM film_images WHERE film_id = ? ORDER BY sort_order, id');
 
+function presentImage(im) {
+  if (!im) return null;
+  return {
+    ...im,
+    image_position: v.parseImagePosition(im.image_position)
+  };
+}
+
 // Shape a DB row for API output
 function present(film) {
   let metadata = null;
   try { metadata = film.metadata ? JSON.parse(film.metadata) : null; } catch { metadata = null; }
   return {
     ...film,
+    poster_position: v.parseImagePosition(film.poster_position),
     metadata,
     genres: film.genre ? film.genre.split(',').map(s => s.trim()).filter(Boolean) : [],
     cast: film.cast_members ? film.cast_members.split(',').map(s => s.trim()).filter(Boolean) : [],
     stars: film.rating / 2,
-    images: getImagesStmt.all(film.id)
+    images: getImagesStmt.all(film.id).map(presentImage)
   };
 }
 
@@ -204,16 +214,57 @@ adminRouter.post('/:id/images', (req, res) => {
     if (!img.value) return res.status(400).json({ error: 'image_path is required' });
     const cap = v.optText(req.body.caption, v.LIMITS.short, 'caption');
     if (cap.error) return res.status(400).json({ error: cap.error });
+    const pos = v.optImagePosition(req.body.image_position, 'image_position');
+    if (pos.error) return res.status(400).json({ error: pos.error });
     const order = Number.isInteger(Number(req.body.sort_order)) ? Number(req.body.sort_order) : 0;
 
     const result = db.prepare(
-      'INSERT INTO film_images (film_id, image_path, caption, sort_order) VALUES (?, ?, ?, ?)'
-    ).run(id, img.value, cap.value || null, order);
+      'INSERT INTO film_images (film_id, image_path, image_position, caption, sort_order) VALUES (?, ?, ?, ?, ?)'
+    ).run(id, img.value, pos.value ?? null, cap.value || null, order);
     db.prepare("UPDATE films SET updated_at = datetime('now') WHERE id = ?").run(id);
 
-    res.status(201).json(db.prepare('SELECT * FROM film_images WHERE id = ?').get(result.lastInsertRowid));
+    res.status(201).json(presentImage(db.prepare('SELECT * FROM film_images WHERE id = ?').get(result.lastInsertRowid)));
   } catch (err) {
     console.error('Error adding film image:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// PUT /api/admin/films/images/:imageId — update still image positioning or caption
+adminRouter.put('/images/:imageId', (req, res) => {
+  try {
+    const id = v.parseId(req.params.imageId);
+    if (!id) return badId(res);
+    const existing = db.prepare('SELECT * FROM film_images WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Image not found' });
+
+    const updates = {};
+    if (req.body && req.body.caption !== undefined) {
+      const cap = v.optText(req.body.caption, v.LIMITS.short, 'caption');
+      if (cap.error) return res.status(400).json({ error: cap.error });
+      updates.caption = cap.value;
+    }
+    if (req.body && req.body.image_position !== undefined) {
+      const pos = v.optImagePosition(req.body.image_position, 'image_position');
+      if (pos.error) return res.status(400).json({ error: pos.error });
+      updates.image_position = pos.value;
+    }
+    if (req.body && req.body.sort_order !== undefined) {
+      const ord = v.optSortOrder(req.body.sort_order);
+      if (ord.error) return res.status(400).json({ error: ord.error });
+      updates.sort_order = ord.value;
+    }
+
+    const cols = Object.keys(updates);
+    if (cols.length) {
+      db.prepare(`UPDATE film_images SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`)
+        .run(...cols.map(c => updates[c]), id);
+      db.prepare("UPDATE films SET updated_at = datetime('now') WHERE id = ?").run(existing.film_id);
+    }
+
+    res.json(presentImage(db.prepare('SELECT * FROM film_images WHERE id = ?').get(id)));
+  } catch (err) {
+    console.error('Error updating film image:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

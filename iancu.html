@@ -25,6 +25,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <script src = "iancu.js"></script>
   <link href = "mainStyle.css" rel = "stylesheet">
 </head>
@@ -316,7 +317,9 @@
         <div id="page-about" class="page-content space-y-5">
           <div class="flex flex-col md:flex-row items-center gap-5">
             <div id="about-avatar-wrap" class="w-24 h-24 rounded-2xl bg-gradient-to-tr from-amber-600 to-amber-300 p-1 shadow-xl flex-shrink-0">
-              <img id="about-avatar" src="/images/iancu.jpeg" alt="Avatar" class="w-full h-full object-cover rounded-xl" onerror="this.src='https://placehold.co/100x100/3a2010/e5dada?text=Iancu'">
+              <div class="w-full h-full rounded-xl overflow-hidden">
+                <img id="about-avatar" src="/images/iancu.jpeg" alt="Avatar" class="w-full h-full object-cover" onerror="this.src='https://placehold.co/100x100/3a2010/e5dada?text=Iancu'">
+              </div>
             </div>
             <div>
               <h2 id="about-name" class="text-2xl md:text-3xl font-bold text-amber-100 font-retro">Iancu-Victor Jelea</h2>
@@ -639,6 +642,38 @@
         </div>
       </div>
 
+    </div>
+  </div>
+
+  <!-- CAPTCHA VERIFICATION MODAL (Cloudflare Turnstile) -->
+  <div id="captcha-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 hidden flex items-center justify-center p-4 overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="captcha-modal-title">
+    <div id="captcha-modal-card" class="captcha-modal-card bg-zinc-950/95 border border-amber-900/60 rounded-2xl md:rounded-3xl max-w-sm w-full p-6 relative shadow-2xl backdrop-blur-xl text-center">
+      <!-- Close Button -->
+      <button
+        id="captcha-close-btn"
+        type="button"
+        onclick="closeCaptchaModal()"
+        aria-label="Close verification modal"
+        title="Close (Esc)"
+        class="absolute top-3.5 right-3.5 w-8 h-8 rounded-xl bg-zinc-900/90 border border-amber-900/60 hover:border-amber-500/60 text-zinc-400 hover:text-amber-300 flex items-center justify-center transition-all focus:outline-none focus:ring-2 focus:ring-amber-500/60 shadow-lg cursor-pointer">
+        <i class="fa-solid fa-xmark text-sm"></i>
+      </button>
+
+      <!-- Vinyl / Security Shield Badge Icon -->
+      <div class="mx-auto w-12 h-12 rounded-full vinyl-grooves crate-vinyl relative flex items-center justify-center shadow-lg mb-3">
+        <div class="w-5 h-5 rounded-full bg-amber-600 border border-amber-400 relative z-10 flex items-center justify-center">
+          <i class="fa-solid fa-shield-halved text-[9px] text-zinc-950"></i>
+        </div>
+      </div>
+
+      <h3 id="captcha-modal-title" class="text-lg font-bold font-retro text-amber-100 tracking-wide">Transmission Verification</h3>
+      <p class="text-xs text-zinc-400 mt-1 font-mono">Verify to transmit your message to Ioesspie</p>
+
+      <!-- Turnstile Managed Widget Container -->
+      <div id="turnstile-container" class="flex justify-center items-center my-4 min-h-[65px]"></div>
+
+      <!-- Live status / error message inside modal -->
+      <div id="captcha-modal-status" role="status" aria-live="polite" class="text-xs font-mono text-amber-300/80 min-h-[1.25rem]"></div>
     </div>
   </div>
 </body>

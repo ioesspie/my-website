@@ -6,6 +6,9 @@ const router = express.Router();
 const DEFAULT_FROM_EMAIL = 'Portfolio Contact <onboarding@resend.dev>';
 const DEFAULT_TO_EMAIL = 'ianculjelea@gmail.com';
 const DEFAULT_RESEND_URL = 'https://api.resend.com/emails';
+const DEFAULT_TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
+const DEFAULT_TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
+const DEFAULT_TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
 // --- In-memory rate limiter: max 5 contact submissions per IP per 15 minutes ---
 const WINDOW_MS = Number(process.env.CONTACT_RATE_WINDOW_MS) || 15 * 60 * 1000;
@@ -47,6 +50,55 @@ function isConfiguredApiKey(key) {
   if (!trimmed) return false;
   if (trimmed === 're_your_api_key_here' || trimmed.startsWith('change-me')) return false;
   return true;
+}
+
+/**
+ * Verify a Turnstile response token with Cloudflare's siteverify API.
+ */
+async function verifyTurnstileToken(token, remoteIp) {
+  if (!token || typeof token !== 'string' || !token.trim()) {
+    return { success: false, error: 'CAPTCHA verification token is required' };
+  }
+  if (token.length > 4096) {
+    return { success: false, error: 'CAPTCHA token is too long' };
+  }
+
+  const secretKey = (process.env.TURNSTILE_SECRET_KEY || '').trim() || DEFAULT_TURNSTILE_SECRET_KEY;
+  const verifyUrl = (process.env.TURNSTILE_VERIFY_URL || '').trim() || DEFAULT_TURNSTILE_VERIFY_URL;
+
+  try {
+    const res = await fetch(verifyUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        secret: secretKey,
+        response: token.trim(),
+        remoteip: remoteIp || undefined
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+
+    if (!res.ok) {
+      console.error(`Turnstile siteverify HTTP error: ${res.status}`);
+      return { success: false, serviceUnavailable: true };
+    }
+
+    const data = await res.json();
+    if (!data || !data.success) {
+      const errorCodes = Array.isArray(data && data['error-codes']) ? data['error-codes'] : [];
+      console.warn('Turnstile verification rejected:', errorCodes);
+      return {
+        success: false,
+        error: 'CAPTCHA verification failed or expired. Please try again.',
+        errorCodes
+      };
+    }
+
+    return { success: true, data };
+  } catch (err) {
+    console.error('Turnstile verification network error:', err.message || err);
+    return { success: false, serviceUnavailable: true };
+  }
 }
 
 function buildContactEmail({ name, email, message, submittedAt, fromEmail, toEmail }) {
@@ -99,10 +151,22 @@ function buildContactEmail({ name, email, message, submittedAt, fromEmail, toEma
   };
 }
 
+// GET /api/contact/config — returns public configuration (Turnstile site key)
+router.get('/config', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const siteKey = (process.env.TURNSTILE_SITE_KEY || '').trim() || DEFAULT_TURNSTILE_SITE_KEY;
+  res.json({ siteKey });
+});
+
 // POST /api/contact
 router.post('/', async (req, res) => {
   try {
     const ip = req.ip || 'unknown';
+
+    if (process.env.NODE_ENV === 'test' && req.headers['x-test-reset-ratelimit']) {
+      submissions.delete(ip);
+    }
+
     if (isRateLimited(ip)) {
       return res.status(429).json({
         error: 'Too many messages sent recently. Please wait 15 minutes and try again.'
@@ -115,6 +179,29 @@ router.post('/', async (req, res) => {
         recordSubmission(ip);
       }
       return res.status(400).json({ error: validation.error });
+    }
+
+    // Server-side Turnstile CAPTCHA verification
+    const rawToken = typeof req.body.turnstileToken === 'string'
+      ? req.body.turnstileToken.trim()
+      : (typeof req.body['cf-turnstile-response'] === 'string'
+          ? req.body['cf-turnstile-response'].trim()
+          : (typeof req.body.token === 'string' ? req.body.token.trim() : ''));
+
+    if (!rawToken) {
+      return res.status(400).json({ error: 'CAPTCHA verification is required' });
+    }
+
+    const turnstileResult = await verifyTurnstileToken(rawToken, ip);
+    if (!turnstileResult.success) {
+      if (turnstileResult.serviceUnavailable) {
+        return res.status(502).json({
+          error: 'Verification service is currently unavailable. Please try again later.'
+        });
+      }
+      return res.status(400).json({
+        error: turnstileResult.error || 'CAPTCHA verification failed or expired. Please try again.'
+      });
     }
 
     const apiKey = (process.env.RESEND_API_KEY || '').trim();
@@ -186,4 +273,3 @@ router.post('/', async (req, res) => {
 });
 
 module.exports = router;
-

@@ -73,7 +73,10 @@ app.use(session({
 // contains .env, passwords.txt, data/ (the DB) and server code, which must
 // never be reachable over HTTP — so we do NOT serve the root directory.
 const PUBLIC_FILES = ['iancu.html', 'iancu.js', 'mainStyle.css', 'iancu-films.html', 'admin.js', 'admin.css'];
-app.get('/', (req, res) => res.sendFile(path.join(ROOT, 'iancu.html')));
+app.get('/', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(ROOT, 'iancu.html'));
+});
 // Admin dashboard shell. It contains no data or secrets: every admin API call it makes
 // is protected server-side by requireAdmin. Kept out of search engines and caches.
 app.get(['/admin', '/admin/'], (req, res) => {
@@ -81,7 +84,10 @@ app.get(['/admin', '/admin/'], (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(ROOT, 'admin.html'));
 });
-PUBLIC_FILES.forEach(f => app.get(`/${f}`, (req, res) => res.sendFile(path.join(ROOT, f))));
+PUBLIC_FILES.forEach(f => app.get(`/${f}`, (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(ROOT, f));
+}));
 // Public assets (favicons, manifest, etc.) and images
 app.use(express.static(path.join(ROOT, 'public'), { dotfiles: 'deny' }));
 app.use('/images', express.static(path.join(ROOT, 'public', 'images'), { dotfiles: 'deny' }));
@@ -90,8 +96,8 @@ app.use('/images', express.static(path.join(ROOT, 'public', 'images'), { dotfile
 app.use('/uploads', express.static(UPLOADS_DIR, { dotfiles: 'deny', index: false }));
 
 // --- API Routes ---
-// Admin/auth/contact responses must never be cached by browsers or proxies
-app.use(['/api/admin', '/api/auth', '/api/contact'], (req, res, next) => {
+// API responses must never be cached by browsers or proxies so updates appear immediately
+app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });

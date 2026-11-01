@@ -56,21 +56,83 @@
       return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
+    // --- IMAGE POSITIONING & ZOOM HELPERS ---
+    function resolveImagePosition(posData, contextKey) {
+      const def = { x: 50, y: 50, zoom: 1 };
+      if (!posData) return def;
+      let obj = posData;
+      if (typeof obj === 'string') {
+        try { obj = JSON.parse(obj); } catch { return def; }
+      }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return def;
+
+      let target = null;
+      if ('x' in obj || 'y' in obj || 'zoom' in obj) {
+        target = obj;
+      } else if (contextKey && obj[contextKey] && typeof obj[contextKey] === 'object') {
+        target = obj[contextKey];
+      } else {
+        const firstKey = Object.keys(obj).find(k => obj[k] && typeof obj[k] === 'object');
+        if (firstKey) target = obj[firstKey];
+      }
+      if (!target) return def;
+
+      const x = Number.isFinite(Number(target.x)) ? Math.max(0, Math.min(100, Number(target.x))) : 50;
+      const y = Number.isFinite(Number(target.y)) ? Math.max(0, Math.min(100, Number(target.y))) : 50;
+      const zoom = Number.isFinite(Number(target.zoom)) ? Math.max(1, Math.min(5, Number(target.zoom))) : 1;
+      return { x, y, zoom };
+    }
+
+    function getImagePositionStyle(posData, contextKey) {
+      const { x, y, zoom } = resolveImagePosition(posData, contextKey);
+      return `object-fit: cover; object-position: ${x}% ${y}%; transform-origin: ${x}% ${y}%;${zoom > 1 ? ` transform: scale(${zoom});` : ''}`;
+    }
+
+    function applyImagePosition(imgEl, posData, contextKey) {
+      if (!imgEl || !imgEl.style) return;
+      const { x, y, zoom } = resolveImagePosition(posData, contextKey);
+      imgEl.style.objectFit = 'cover';
+      imgEl.style.objectPosition = `${x}% ${y}%`;
+      imgEl.style.transformOrigin = `${x}% ${y}%`;
+      imgEl.style.transform = zoom > 1 ? `scale(${zoom})` : '';
+    }
+
+    function resetImagePosition(imgEl) {
+      if (!imgEl || !imgEl.style) return;
+      imgEl.style.objectPosition = '50% 50%';
+      imgEl.style.transformOrigin = '50% 50%';
+      imgEl.style.transform = '';
+    }
+
     // --- INITIALIZATION ---
+    function refreshPublicData() {
+      loadAbout();
+      loadFilms();
+      loadProjects();
+      loadCurrentTrack();
+    }
+
     window.onload = function() {
       if (location.protocol === 'file:') {
         console.warn('Opened via file:// — reviews and music need the server. Run `npm start` and open http://localhost:3000');
       }
       initAudio();
-      loadAbout();
-      loadFilms();
-      loadProjects();
-      loadCurrentTrack();
+      refreshPublicData();
       loadSettings();
       setupDragAndDrop();
       updateVolumeUI();
+      setupContactDraft();
       setupPanelZoomAndDocking();
       setupBubbleHeightSync();
+
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('focus', refreshPublicData);
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) refreshPublicData();
+        });
+      }
     };
 
     function initAudio() {
@@ -87,7 +149,7 @@
     // --- LOAD SITE SETTINGS (vinyl crackle defaults) FROM API ---
     async function loadSettings() {
       try {
-        const res = await fetch('/api/settings');
+        const res = await fetch('/api/settings', { cache: 'no-store' });
         if (!res.ok) return;
         const s = await res.json();
         if (typeof s.crackle_volume === 'number') crackleVolume = s.crackle_volume;
@@ -100,7 +162,7 @@
     // --- LOAD ABOUT ME PROFILE FROM API ---
     async function loadAbout() {
       try {
-        const res = await fetch('/api/about');
+        const res = await fetch('/api/about', { cache: 'no-store' });
         if (!res.ok) return;
         const about = await res.json();
         if (!about) return;
@@ -130,11 +192,13 @@
         if (avatarImg && avatarWrap) {
           const fallback = `https://placehold.co/100x100/3a2010/e5dada?text=${encodeURIComponent(about.name || 'Profile')}`;
           if (about.avatar_path) {
-            avatarImg.onerror = () => { avatarImg.onerror = null; avatarImg.src = fallback; };
+            avatarImg.onerror = () => { avatarImg.onerror = null; resetImagePosition(avatarImg); avatarImg.src = fallback; };
+            applyImagePosition(avatarImg, about.avatar_position, 'avatar');
             avatarImg.src = about.avatar_path;
             avatarImg.alt = about.name || 'Avatar';
             avatarWrap.classList.remove('hidden');
           } else {
+            resetImagePosition(avatarImg);
             avatarImg.src = fallback;
             avatarImg.alt = about.name || 'Avatar';
           }
@@ -161,7 +225,7 @@
     // --- LOAD PROJECTS FROM API ---
     async function loadProjects() {
       try {
-        const res = await fetch('/api/projects');
+        const res = await fetch('/api/projects', { cache: 'no-store' });
         if (res.ok) {
           projectsList = await res.json();
           renderProjects();
@@ -193,7 +257,7 @@
           : '';
 
         card.innerHTML = `
-          ${project.image_path ? `<img src="${escapeHTML(project.image_path)}" alt="${escapeHTML(project.title)}" class="w-20 h-20 object-cover rounded-lg border border-zinc-700 flex-shrink-0">` : ''}
+          ${project.image_path ? `<div class="w-20 h-20 rounded-lg border border-zinc-700 flex-shrink-0 overflow-hidden"><img src="${escapeHTML(project.image_path)}" alt="${escapeHTML(project.title)}" class="w-full h-full object-cover" style="${getImagePositionStyle(project.image_position, 'card')}"></div>` : ''}
           <div class="flex-1 min-w-0">
             <div class="flex justify-between items-start gap-2">
               <h3 class="font-bold text-amber-100 text-base">${escapeHTML(project.title)}</h3>
@@ -204,7 +268,7 @@
           </div>
         `;
         const img = card.querySelector('img');
-        if (img) img.onerror = () => { img.remove(); };
+        if (img) img.onerror = () => { (img.parentElement && img.parentElement !== card ? img.parentElement : img).remove(); };
         container.appendChild(card);
       });
     }
@@ -212,15 +276,35 @@
     // --- LOAD FILMS FROM API ---
     async function loadFilms() {
       try {
-        const res = await fetch('/api/films');
+        const res = await fetch('/api/films', { cache: 'no-store' });
         if (res.ok) {
           filmReviews = await res.json();
         }
       } catch (err) {
         console.log('Could not load films from API, using empty list.');
       }
-      renderFilms("all");
+      const select = document.getElementById('genre-filter');
+      const prevGenre = select && select.value ? select.value : 'all';
       populateGenreFilter();
+      const activeGenre = (select && [...select.options].some(o => o.value === prevGenre)) ? prevGenre : 'all';
+      if (select) select.value = activeGenre;
+      renderFilms(activeGenre);
+
+      // If the film review modal is currently open, refresh its poster & positioning too
+      if (currentFilmId !== null && currentFilmId !== undefined) {
+        const openFilm = filmReviews.find(f => String(f.id) === String(currentFilmId));
+        const posterImg = document.getElementById('modal-poster');
+        if (openFilm && posterImg) {
+          const fallback = `https://placehold.co/100x140/2a1a15/e5dada?text=${encodeURIComponent(openFilm.title)}`;
+          if (openFilm.poster_path) {
+            applyImagePosition(posterImg, openFilm.poster_position, 'modal');
+            posterImg.src = openFilm.poster_path;
+          } else {
+            resetImagePosition(posterImg);
+            posterImg.src = fallback;
+          }
+        }
+      }
     }
 
     // Dynamically populate the genre filter from loaded film data
@@ -240,7 +324,7 @@
     // --- LOAD CURRENT MUSIC TRACK FROM API ---
     async function loadCurrentTrack() {
       try {
-        const res = await fetch('/api/tracks/current');
+        const res = await fetch('/api/tracks/current', { cache: 'no-store' });
         if (!res.ok) return;
         const track = await res.json();
         if (track && track.audio_path) {
@@ -248,7 +332,12 @@
             initAudio();
           }
           if (audioElement) {
-            audioElement.src = track.audio_path;
+            if (audioElement.dataset && audioElement.dataset.trackPath !== track.audio_path) {
+              audioElement.src = track.audio_path;
+              audioElement.dataset.trackPath = track.audio_path;
+            } else if (!audioElement.dataset && audioElement.src !== track.audio_path) {
+              audioElement.src = track.audio_path;
+            }
             audioElement.volume = isMuted ? 0 : soundtrackVolume;
             // Show track info
             const titleEl = document.getElementById('track-title');
@@ -277,6 +366,7 @@
                 };
                 coverImg.onerror = function() {
                   // Fallback: hide container without layout shift or broken icon
+                  resetImagePosition(coverImg);
                   coverContainer.classList.add('hidden');
                   if (textContainer) {
                     textContainer.classList.remove('text-left');
@@ -284,8 +374,15 @@
                   }
                   syncBubbleHeights();
                 };
+                applyImagePosition(coverImg, track.album_art_position, 'player');
                 coverImg.src = track.album_art_path;
+                coverContainer.classList.remove('hidden');
+                if (textContainer) {
+                  textContainer.classList.remove('text-center');
+                  textContainer.classList.add('text-left');
+                }
               } else {
+                resetImagePosition(coverImg);
                 coverContainer.classList.add('hidden');
                 if (textContainer) {
                   textContainer.classList.remove('text-left');
@@ -857,7 +954,9 @@
         };
 
         card.innerHTML = `
-          <img src="${escapeHTML(posterSrc)}" alt="${escapeHTML(film.title || 'Film')} poster" class="w-28 sm:w-36 h-40 sm:h-48 object-cover rounded-xl border border-zinc-700/80 flex-shrink-0 shadow-md">
+          <div class="w-28 sm:w-36 h-40 sm:h-48 rounded-xl border border-zinc-700/80 flex-shrink-0 shadow-md overflow-hidden">
+            <img src="${escapeHTML(posterSrc)}" alt="${escapeHTML(film.title || 'Film')} poster" class="w-full h-full object-cover" style="${film.poster_path ? getImagePositionStyle(film.poster_position, 'card') : ''}">
+          </div>
           <div class="flex-1 min-w-0 flex flex-col py-0.5">
             <div class="flex-shrink-0">
               <div class="flex items-center justify-between gap-2">
@@ -876,7 +975,7 @@
           </div>
         `;
         const img = card.querySelector('img');
-        img.onerror = () => { img.onerror = null; img.src = fallback; };
+        img.onerror = () => { img.onerror = null; resetImagePosition(img); img.src = fallback; };
         container.appendChild(card);
       });
     }
@@ -923,7 +1022,12 @@
       const posterSrc = film.poster_path || fallback;
       const posterImg = document.getElementById("modal-poster");
       if (posterImg) {
-        posterImg.onerror = () => { posterImg.onerror = null; posterImg.src = fallback; };
+        posterImg.onerror = () => { posterImg.onerror = null; resetImagePosition(posterImg); posterImg.src = fallback; };
+        if (film.poster_path) {
+          applyImagePosition(posterImg, film.poster_position, "modal");
+        } else {
+          resetImagePosition(posterImg);
+        }
         posterImg.src = posterSrc;
         posterImg.alt = film.title || "Poster";
       }
@@ -1186,9 +1290,68 @@
       closeAnim.oncancel = finishClose;
     }
 
-    // --- FORM SUBMISSION HANDLING ---
+    // --- CONTACT FORM DRAFT & CAPTCHA (CLOUDFLARE TURNSTILE) ---
+    let contactDraft = { name: '', email: '', message: '' };
     let isSubmittingContact = false;
     let feedbackTimer = null;
+    let turnstileWidgetId = null;
+    let turnstileSiteKey = null;
+
+    function saveContactDraft() {
+      const nameInput = document.getElementById("contact-name");
+      const emailInput = document.getElementById("contact-email");
+      const messageInput = document.getElementById("contact-message");
+      if (nameInput || emailInput || messageInput) {
+        contactDraft = {
+          name: nameInput ? nameInput.value : '',
+          email: emailInput ? emailInput.value : '',
+          message: messageInput ? messageInput.value : ''
+        };
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.setItem('hifi_contact_draft', JSON.stringify(contactDraft));
+          }
+        } catch (_) {}
+      }
+    }
+
+    function restoreContactDraft() {
+      let draft = contactDraft;
+      if (!draft.name && !draft.email && !draft.message) {
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            const stored = sessionStorage.getItem('hifi_contact_draft');
+            if (stored) draft = JSON.parse(stored) || contactDraft;
+          }
+        } catch (_) {}
+      }
+      const nameInput = document.getElementById("contact-name");
+      const emailInput = document.getElementById("contact-email");
+      const messageInput = document.getElementById("contact-message");
+      if (nameInput && draft.name !== undefined && !nameInput.value) nameInput.value = draft.name;
+      if (emailInput && draft.email !== undefined && !emailInput.value) emailInput.value = draft.email;
+      if (messageInput && draft.message !== undefined && !messageInput.value) messageInput.value = draft.message;
+    }
+
+    function clearContactDraft() {
+      contactDraft = { name: '', email: '', message: '' };
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem('hifi_contact_draft');
+        }
+      } catch (_) {}
+    }
+
+    function setupContactDraft() {
+      restoreContactDraft();
+      ['contact-name', 'contact-email', 'contact-message'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.addEventListener('input', saveContactDraft);
+          el.addEventListener('change', saveContactDraft);
+        }
+      });
+    }
 
     function showFormFeedback(message, isError = false) {
       const feedback = document.getElementById("form-feedback");
@@ -1208,21 +1371,206 @@
       }
     }
 
-    async function handleFormSubmit(e) {
-      e.preventDefault();
+    async function getTurnstileSiteKey() {
+      if (turnstileSiteKey) return turnstileSiteKey;
+      try {
+        const res = await fetch('/api/contact/config', { cache: 'no-store' });
+        if (res.ok) {
+          const cfg = await res.json();
+          if (cfg && cfg.siteKey) {
+            turnstileSiteKey = cfg.siteKey;
+            return turnstileSiteKey;
+          }
+        }
+      } catch (_) {}
+      turnstileSiteKey = '1x00000000000000000000AA'; // Cloudflare testing dummy pass key
+      return turnstileSiteKey;
+    }
+
+    function renderTurnstileWidget() {
+      const container = document.getElementById("turnstile-container");
+      if (!container) return;
+      const statusEl = document.getElementById("captcha-modal-status");
+
+      if (typeof window === 'undefined' || !window.turnstile) {
+        if (statusEl) statusEl.textContent = "Loading verification service...";
+        let attempts = 0;
+        const interval = setInterval(() => {
+          attempts++;
+          if (window && window.turnstile) {
+            clearInterval(interval);
+            renderTurnstileWidget();
+          } else if (attempts > 50) {
+            clearInterval(interval);
+            if (statusEl) {
+              statusEl.innerHTML = '<span class="text-red-400">Verification service could not load.</span> <button type="button" onclick="renderTurnstileWidget()" class="underline text-amber-300 ml-1">Retry</button>';
+            }
+          }
+        }, 100);
+        return;
+      }
+
+      getTurnstileSiteKey().then(siteKey => {
+        if (turnstileWidgetId !== null) {
+          try {
+            window.turnstile.reset(turnstileWidgetId);
+            if (statusEl) statusEl.textContent = "";
+            return;
+          } catch (_) {
+            turnstileWidgetId = null;
+          }
+        }
+        container.innerHTML = "";
+        if (statusEl) statusEl.textContent = "";
+        try {
+          turnstileWidgetId = window.turnstile.render(container, {
+            sitekey: siteKey,
+            theme: "dark",
+            callback: onTurnstileSuccess,
+            "expired-callback": onTurnstileExpired,
+            "error-callback": onTurnstileError
+          });
+        } catch (e) {
+          console.error("Turnstile render error:", e);
+          if (statusEl) statusEl.textContent = "Failed to initialize verification. Please try again.";
+        }
+      });
+    }
+
+    function onTurnstileSuccess(token) {
+      const statusEl = document.getElementById("captcha-modal-status");
+      if (statusEl) statusEl.textContent = "✓ Verified. Transmitting message...";
+      submitContactForm(token);
+    }
+
+    function onTurnstileExpired() {
+      const statusEl = document.getElementById("captcha-modal-status");
+      if (statusEl) statusEl.textContent = "Verification expired. Resetting...";
+      if (typeof window !== 'undefined' && window.turnstile && turnstileWidgetId !== null) {
+        try { window.turnstile.reset(turnstileWidgetId); } catch (_) {}
+      }
+    }
+
+    function onTurnstileError() {
+      const statusEl = document.getElementById("captcha-modal-status");
+      if (statusEl) {
+        statusEl.innerHTML = '<span class="text-red-400">Verification challenge failed.</span> <button type="button" onclick="retryTurnstile()" class="underline text-amber-300 ml-1">Retry</button>';
+      }
+    }
+
+    function retryTurnstile() {
+      if (typeof window !== 'undefined' && window.turnstile && turnstileWidgetId !== null) {
+        try { window.turnstile.reset(turnstileWidgetId); } catch (_) {}
+      } else {
+        renderTurnstileWidget();
+      }
+    }
+
+    function openCaptchaModal() {
+      saveContactDraft();
+      const modal = document.getElementById("captcha-modal");
+      if (!modal) return;
+      modal.classList.remove("hidden");
+
+      const statusEl = document.getElementById("captcha-modal-status");
+      if (statusEl) statusEl.textContent = "";
+
+      renderTurnstileWidget();
+    }
+
+    function closeCaptchaModal() {
+      const modal = document.getElementById("captcha-modal");
+      if (modal) modal.classList.add("hidden");
+
+      const statusEl = document.getElementById("captcha-modal-status");
+      if (statusEl) statusEl.textContent = "";
+
+      // Ensure form fields are preserved
+      restoreContactDraft();
+
+      if (!isSubmittingContact) {
+        const submitBtn = document.getElementById("contact-submit");
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Send Transmission";
+        }
+      }
+
+      // Reset Turnstile widget so next opening is fresh
+      if (typeof window !== 'undefined' && window.turnstile && turnstileWidgetId !== null) {
+        try { window.turnstile.reset(turnstileWidgetId); } catch (_) {}
+      }
+    }
+
+    async function submitContactForm(token) {
+      if (isSubmittingContact) return;
+      isSubmittingContact = true;
+
+      const submitBtn = document.getElementById("contact-submit");
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Sending...";
+      }
+
+      const form = document.getElementById("contact-form");
+      const nameInput = document.getElementById("contact-name");
+      const emailInput = document.getElementById("contact-email");
+      const messageInput = document.getElementById("contact-message");
+      const websiteInput = document.getElementById("contact-website");
+
+      const name = nameInput ? nameInput.value.trim() : (contactDraft.name || "");
+      const email = emailInput ? emailInput.value.trim() : (contactDraft.email || "");
+      const message = messageInput ? messageInput.value.trim() : (contactDraft.message || "");
+      const website = websiteInput ? websiteInput.value : "";
+
+      try {
+        const res = await fetch("/api/contact", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, email, message, website, turnstileToken: token })
+        });
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (_) {}
+
+        if (!res.ok) {
+          closeCaptchaModal();
+          restoreContactDraft();
+          showFormFeedback(`✕ ${data.error || "Unable to send your message right now. Please try again."}`, true);
+          return;
+        }
+
+        // Successfully delivered: close modal, clear draft, reset form
+        closeCaptchaModal();
+        clearContactDraft();
+        if (form && typeof form.reset === "function") form.reset();
+        showFormFeedback("✓ Message sent successfully! I'll get back to you soon.", false);
+      } catch (err) {
+        closeCaptchaModal();
+        restoreContactDraft();
+        showFormFeedback("✕ Network error. Please check your connection and try again.", true);
+      } finally {
+        isSubmittingContact = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Send Transmission";
+        }
+      }
+    }
+
+    function handleFormSubmit(e) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
       if (isSubmittingContact) return;
 
-      const form = e.target;
+      const form = e ? e.target : document.getElementById("contact-form");
       const nameInput = document.getElementById("contact-name") || (form && form.querySelector('input[name="name"], input[type="text"]'));
       const emailInput = document.getElementById("contact-email") || (form && form.querySelector('input[name="email"], input[type="email"]'));
       const messageInput = document.getElementById("contact-message") || (form && form.querySelector('textarea[name="message"], textarea'));
-      const websiteInput = document.getElementById("contact-website") || (form && form.querySelector('input[name="website"]'));
-      const submitBtn = document.getElementById("contact-submit") || (form && form.querySelector('button[type="submit"]'));
 
       const name = nameInput ? nameInput.value.trim() : "";
       const email = emailInput ? emailInput.value.trim() : "";
       const message = messageInput ? messageInput.value.trim() : "";
-      const website = websiteInput ? websiteInput.value : "";
 
       if (!name) {
         showFormFeedback("✕ Please enter your name.", true);
@@ -1250,43 +1598,19 @@
         return;
       }
 
-      isSubmittingContact = true;
-      const originalBtnText = submitBtn ? submitBtn.textContent.trim() : "Send Transmission";
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = "Sending...";
-      }
+      // Valid form fields: save draft and open CAPTCHA verification modal
+      saveContactDraft();
+      openCaptchaModal();
+    }
 
-      const feedback = document.getElementById("form-feedback");
-      if (feedback) feedback.classList.add("hidden");
-
-      try {
-        const res = await fetch("/api/contact", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, email, message, website })
-        });
-        let data = {};
-        try {
-          data = await res.json();
-        } catch (_) {}
-
-        if (!res.ok) {
-          showFormFeedback(`✕ ${data.error || "Unable to send your message right now. Please try again."}`, true);
-          return;
-        }
-
-        showFormFeedback("✓ Message sent successfully! I'll get back to you soon.", false);
-        if (form && typeof form.reset === "function") form.reset();
-      } catch (err) {
-        showFormFeedback("✕ Network error. Please check your connection and try again.", true);
-      } finally {
-        isSubmittingContact = false;
-        if (submitBtn) {
-          submitBtn.disabled = false;
-          submitBtn.textContent = originalBtnText;
-        }
-      }
+    if (typeof window !== 'undefined') {
+      window.openCaptchaModal = openCaptchaModal;
+      window.closeCaptchaModal = closeCaptchaModal;
+      window.saveContactDraft = saveContactDraft;
+      window.restoreContactDraft = restoreContactDraft;
+      window.clearContactDraft = clearContactDraft;
+      window.handleFormSubmit = handleFormSubmit;
+      window.retryTurnstile = retryTurnstile;
     }
 
     // --- DESKTOP-ONLY INTERACTIVE PANEL ZOOM, BLUR & DIRECTIONAL DOCKING ---
@@ -1567,6 +1891,12 @@
       document.addEventListener("keydown", (e) => {
         if (e.key !== "Escape") return;
 
+        const captchaModal = document.getElementById("captcha-modal");
+        if (captchaModal && !captchaModal.classList.contains("hidden")) {
+          closeCaptchaModal();
+          return;
+        }
+
         const filmModal = document.getElementById("film-modal");
         if (filmModal && !filmModal.classList.contains("hidden")) {
           closeModal();
@@ -1579,7 +1909,16 @@
         }
       });
 
-      // Backdrop click outside film card closes film modal
+      // Backdrop click outside card closes modals
+      const captchaModal = document.getElementById("captcha-modal");
+      if (captchaModal) {
+        captchaModal.addEventListener("click", (e) => {
+          if (e.target === captchaModal) {
+            closeCaptchaModal();
+          }
+        });
+      }
+
       const filmModal = document.getElementById("film-modal");
       if (filmModal) {
         filmModal.addEventListener("click", (e) => {

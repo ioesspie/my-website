@@ -10,6 +10,7 @@ const TRACK_SCHEMA = {
   artist: x => v.optText(x, v.LIMITS.short, 'artist'),
   album: x => v.optText(x, v.LIMITS.short, 'album'),
   album_art_path: x => v.optMediaPath(x, 'images', 'album_art_path'),
+  album_art_position: x => v.optImagePosition(x, 'album_art_position'),
   audio_path: v.optAudioPath
 };
 
@@ -21,7 +22,11 @@ function deriveFormat(audioPath) {
 }
 
 function present(t) {
-  return { ...t, is_current: !!t.is_current };
+  return {
+    ...t,
+    is_current: !!t.is_current,
+    album_art_position: v.parseImagePosition(t.album_art_position)
+  };
 }
 
 // ===========================
@@ -64,11 +69,12 @@ adminRouter.post('/', (req, res) => {
     if (!data.audio_path) return res.status(400).json({ error: 'audio_path is required' });
 
     const result = db.prepare(`
-      INSERT INTO tracks (title, artist, album, album_art_path, audio_path, audio_format, is_current)
-      VALUES (?, ?, ?, ?, ?, ?, 0)
+      INSERT INTO tracks (title, artist, album, album_art_path, album_art_position, audio_path, audio_format, is_current)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0)
     `).run(
       data.title, data.artist ?? null, data.album ?? null,
-      data.album_art_path ?? null, data.audio_path, deriveFormat(data.audio_path)
+      data.album_art_path ?? null, data.album_art_position ?? null,
+      data.audio_path, deriveFormat(data.audio_path)
     );
 
     res.status(201).json(present(db.prepare('SELECT * FROM tracks WHERE id = ?').get(result.lastInsertRowid)));

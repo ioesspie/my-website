@@ -28,7 +28,7 @@
   }
 
   async function api(method, url, body, isForm = false) {
-    const opts = { method, credentials: 'same-origin', headers: {} };
+    const opts = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
     if (isForm) opts.body = body;
     else if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     let res;
@@ -86,9 +86,444 @@
     const full = Math.floor(r / 2), half = r % 2 === 1;
     return '★'.repeat(full) + (half ? '½' : '') + '☆'.repeat(5 - full - (half ? 1 : 0));
   };
-  const thumb = (src, icon = 'fa-film', label = '') => src
-    ? `<img src="${esc(src)}" alt="${esc(label)}" loading="lazy">`
+
+  /* ---------- Image positioning helpers & reusable editor ---------- */
+  const clampNum = (n, min, max) => Math.max(min, Math.min(max, Math.round(Number(n) * 100) / 100));
+
+  function resolvePos(posData, contextKey) {
+    const def = { x: 50, y: 50, zoom: 1 };
+    if (!posData) return def;
+    let obj = posData;
+    if (typeof obj === 'string') {
+      try { obj = JSON.parse(obj); } catch { return def; }
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return def;
+
+    let target = null;
+    if ('x' in obj || 'y' in obj || 'zoom' in obj) {
+      target = obj;
+    } else if (contextKey && obj[contextKey] && typeof obj[contextKey] === 'object') {
+      target = obj[contextKey];
+    } else {
+      const firstKey = Object.keys(obj).find(k => obj[k] && typeof obj[k] === 'object');
+      if (firstKey) target = obj[firstKey];
+    }
+    if (!target) return def;
+    const x = Number.isFinite(Number(target.x)) ? clampNum(target.x, 0, 100) : 50;
+    const y = Number.isFinite(Number(target.y)) ? clampNum(target.y, 0, 100) : 50;
+    const zoom = Number.isFinite(Number(target.zoom)) ? clampNum(target.zoom, 1, 5) : 1;
+    return { x, y, zoom };
+  }
+
+  function posStyle(posData, contextKey) {
+    const { x, y, zoom } = resolvePos(posData, contextKey);
+    return `width:100%;height:100%;display:block;object-fit:cover;object-position:${x}% ${y}%;transform-origin:${x}% ${y}%;${zoom > 1 ? `transform:scale(${zoom});` : ''}`;
+  }
+
+  const thumb = (src, icon = 'fa-film', label = '', posData = null, contextKey = null) => src
+    ? `<img src="${esc(src)}" alt="${esc(label)}" loading="lazy" style="${posStyle(posData, contextKey)}">`
     : `<div class="ph"><i class="fa-solid ${icon}" aria-hidden="true"></i></div>`;
+
+  const IMAGE_CONTEXT_CONFIGS = {
+    film_poster: {
+      title: 'Position Film Poster',
+      multi: true,
+      contexts: [
+        {
+          key: 'card',
+          label: 'Film Card (Grid)',
+          ratioLabel: '3:4',
+          desc: 'Film Reviews grid card · 3:4 aspect ratio (144×192 px)',
+          frameW: 210,
+          frameH: 280,
+          prevW: 84,
+          prevH: 112,
+          radius: '12px'
+        },
+        {
+          key: 'modal',
+          label: 'Review Bubble (Expanded)',
+          ratioLabel: '2:3',
+          desc: 'Expanded film review bubble · 2:3 aspect ratio (240×360 px)',
+          frameW: 200,
+          frameH: 300,
+          prevW: 76,
+          prevH: 114,
+          radius: '12px'
+        }
+      ]
+    },
+    film_still: {
+      title: 'Position Still Image',
+      multi: false,
+      contexts: [
+        {
+          key: 'still',
+          label: 'Review Still',
+          ratioLabel: '16:10',
+          desc: 'Film review still frame · 16:10 aspect ratio',
+          frameW: 320,
+          frameH: 200,
+          prevW: 128,
+          prevH: 80,
+          radius: '6px'
+        }
+      ]
+    },
+    project_image: {
+      title: 'Position Project Image',
+      multi: false,
+      contexts: [
+        {
+          key: 'card',
+          label: 'Project Thumbnail',
+          ratioLabel: '1:1',
+          desc: 'Featured project card thumbnail · 1:1 square (80×80 px)',
+          frameW: 240,
+          frameH: 240,
+          prevW: 80,
+          prevH: 80,
+          radius: '8px'
+        }
+      ]
+    },
+    about_avatar: {
+      title: 'Position Profile Avatar',
+      multi: false,
+      contexts: [
+        {
+          key: 'avatar',
+          label: 'Profile Avatar',
+          ratioLabel: '1:1',
+          desc: 'About Me profile avatar · 1:1 square (96×96 px)',
+          frameW: 240,
+          frameH: 240,
+          prevW: 96,
+          prevH: 96,
+          radius: '12px'
+        }
+      ]
+    },
+    track_art: {
+      title: 'Position Album Artwork',
+      multi: true,
+      contexts: [
+        {
+          key: 'player',
+          label: 'Turntable Cover',
+          ratioLabel: '1:1 Square',
+          desc: 'Turntable "Listening to" cover · 1:1 rounded square (68×68 px)',
+          frameW: 240,
+          frameH: 240,
+          prevW: 68,
+          prevH: 68,
+          radius: '12px'
+        },
+        {
+          key: 'disc',
+          label: 'Library Disc',
+          ratioLabel: '1:1 Circle',
+          desc: 'Music library circular disc thumbnail · 1:1 circle (64×64 px)',
+          frameW: 240,
+          frameH: 240,
+          prevW: 64,
+          prevH: 64,
+          radius: '50%'
+        }
+      ]
+    }
+  };
+
+  function defaultPosForConfig(configKey) {
+    const cfg = IMAGE_CONTEXT_CONFIGS[configKey];
+    if (!cfg) return { x: 50, y: 50, zoom: 1 };
+    if (!cfg.multi) return { x: 50, y: 50, zoom: 1 };
+    const out = {};
+    cfg.contexts.forEach(c => { out[c.key] = { x: 50, y: 50, zoom: 1 }; });
+    return out;
+  }
+
+  function normalizePosForConfig(configKey, posData) {
+    const cfg = IMAGE_CONTEXT_CONFIGS[configKey];
+    if (!cfg) return resolvePos(posData);
+    if (!cfg.multi) return resolvePos(posData, cfg.contexts[0].key);
+    const out = {};
+    cfg.contexts.forEach(c => { out[c.key] = resolvePos(posData, c.key); });
+    return out;
+  }
+
+  function openPositionEditor({ configKey, src, initialPosition = null, initialContext = null, onLiveChange = null }) {
+    const cfg = IMAGE_CONTEXT_CONFIGS[configKey] || IMAGE_CONTEXT_CONFIGS.project_image;
+    const dialog = $('#crop-dialog');
+    if (!dialog || !src) return Promise.resolve({ applied: false, position: initialPosition });
+
+    const stateMap = {};
+    cfg.contexts.forEach(c => {
+      stateMap[c.key] = { ...resolvePos(initialPosition, c.key) };
+    });
+
+    const exportPosition = () => {
+      if (!cfg.multi) return { ...stateMap[cfg.contexts[0].key] };
+      const out = {};
+      cfg.contexts.forEach(c => { out[c.key] = { ...stateMap[c.key] }; });
+      return out;
+    };
+
+    const snapshot = JSON.parse(JSON.stringify(exportPosition()));
+    let activeCtxKey = (initialContext && stateMap[initialContext]) ? initialContext : cfg.contexts[0].key;
+    const activeCtx = () => cfg.contexts.find(c => c.key === activeCtxKey) || cfg.contexts[0];
+
+    const titleEl = $('#crop-title');
+    const subEl = $('#crop-sub');
+    const tabsEl = $('#crop-tabs');
+    const stageEl = $('#crop-stage');
+    const frameEl = $('#crop-frame');
+    const imgEl = $('#crop-img');
+    const zoomInput = $('#crop-zoom');
+    const zoomValEl = $('#crop-zoom-val');
+    const zoomInBtn = $('#crop-zoom-in');
+    const zoomOutBtn = $('#crop-zoom-out');
+    const coordsEl = $('#crop-coords');
+    const resetBtn = $('#crop-reset');
+    const syncBtn = $('#crop-sync');
+    const previewsEl = $('#crop-previews');
+    const cancelBtn = $('#crop-cancel');
+    const closeXBtn = $('#crop-close-x');
+    const formEl = $('#crop-form');
+
+    titleEl.textContent = cfg.title;
+    syncBtn.hidden = !cfg.multi;
+
+    // Build context tabs if multi-context
+    if (cfg.multi) {
+      tabsEl.hidden = false;
+      tabsEl.innerHTML = cfg.contexts.map(c => `
+        <button type="button" role="tab" class="crop-tab" data-ctx-tab="${esc(c.key)}" aria-selected="${c.key === activeCtxKey ? 'true' : 'false'}">
+          <span>${esc(c.label)}</span>
+          <span class="ctx-ratio">${esc(c.ratioLabel)}</span>
+        </button>`).join('');
+    } else {
+      tabsEl.hidden = true;
+      tabsEl.innerHTML = '';
+    }
+
+    // Build live preview items
+    previewsEl.innerHTML = cfg.contexts.map(c => `
+      <div class="crop-preview-item ${c.key === activeCtxKey ? 'is-active' : ''}" data-ctx-preview="${esc(c.key)}">
+        <div class="crop-preview-box" style="width:${c.prevW}px;height:${c.prevH}px;border-radius:${c.radius}">
+          <img src="${esc(src)}" alt="${esc(c.label)} preview" data-ctx-img="${esc(c.key)}" draggable="false">
+        </div>
+        <span class="crop-preview-lbl">${esc(c.label)}</span>
+        <span class="crop-preview-sub">${esc(c.ratioLabel)}</span>
+      </div>`).join('');
+
+    imgEl.src = src;
+
+    function computeMetrics(ctx, zoom) {
+      const natW = imgEl.naturalWidth || ctx.frameW;
+      const natH = imgEl.naturalHeight || ctx.frameH;
+      const W_c = frameEl.clientWidth || ctx.frameW;
+      const H_c = frameEl.clientHeight || ctx.frameH;
+      const scaleCover = Math.max(W_c / natW, H_c / natH);
+      const W_base = natW * scaleCover;
+      const H_base = natH * scaleCover;
+      const overflowX = Math.max(0, zoom * W_base - W_c);
+      const overflowY = Math.max(0, zoom * H_base - H_c);
+      return { W_c, H_c, W_base, H_base, overflowX, overflowY };
+    }
+
+    function applyCtxLayout() {
+      const ctx = activeCtx();
+      subEl.textContent = ctx.desc;
+      frameEl.style.width = `${ctx.frameW}px`;
+      frameEl.style.height = `${ctx.frameH}px`;
+      frameEl.style.borderRadius = ctx.radius;
+      $$('[data-ctx-tab]', tabsEl).forEach(btn => {
+        btn.setAttribute('aria-selected', btn.dataset.ctxTab === activeCtxKey ? 'true' : 'false');
+      });
+      $$('[data-ctx-preview]', previewsEl).forEach(el => {
+        el.classList.toggle('is-active', el.dataset.ctxPreview === activeCtxKey);
+      });
+      renderStage();
+    }
+
+    function renderStage() {
+      const cur = stateMap[activeCtxKey];
+      imgEl.style.cssText = posStyle(cur);
+      zoomInput.value = String(cur.zoom);
+      zoomValEl.textContent = `${Math.round(cur.zoom * 100)}%`;
+      coordsEl.textContent = `Position: ${Math.round(cur.x)}% · ${Math.round(cur.y)}%`;
+
+      cfg.contexts.forEach(c => {
+        const pImg = $(`[data-ctx-img="${c.key}"]`, previewsEl);
+        if (pImg) pImg.style.cssText = posStyle(stateMap[c.key]);
+      });
+
+      if (typeof onLiveChange === 'function') {
+        onLiveChange(exportPosition());
+      }
+    }
+
+    function setZoom(newZoom) {
+      const cur = stateMap[activeCtxKey];
+      const oldZoom = cur.zoom;
+      const z = clampNum(newZoom, 1, 3);
+      if (Math.abs(z - oldZoom) < 0.0001) return;
+
+      const ctx = activeCtx();
+      const { W_c, H_c, W_base, H_base, overflowX: oldOvX, overflowY: oldOvY } = computeMetrics(ctx, oldZoom);
+      const { overflowX: newOvX, overflowY: newOvY } = computeMetrics(ctx, z);
+
+      if (oldOvX > 1 && newOvX > 1) {
+        const pCenter = (0.5 * W_c + (cur.x / 100) * oldOvX) / (oldZoom * W_base);
+        cur.x = clampNum(((pCenter * z * W_base - 0.5 * W_c) / newOvX) * 100, 0, 100);
+      }
+      if (oldOvY > 1 && newOvY > 1) {
+        const qCenter = (0.5 * H_c + (cur.y / 100) * oldOvY) / (oldZoom * H_base);
+        cur.y = clampNum(((qCenter * z * H_base - 0.5 * H_c) / newOvY) * 100, 0, 100);
+      }
+      cur.zoom = z;
+      renderStage();
+    }
+
+    return new Promise(resolve => {
+      const ac = new AbortController();
+      const sig = { signal: ac.signal };
+      let dragState = null;
+      let settled = false;
+
+      const finish = applied => {
+        if (settled) return;
+        settled = true;
+        ac.abort();
+        frameEl.classList.remove('is-dragging');
+        if (dialog.open) dialog.close();
+        if (!applied && typeof onLiveChange === 'function') {
+          onLiveChange(snapshot);
+        }
+        resolve({
+          applied,
+          position: applied ? exportPosition() : snapshot
+        });
+      };
+
+      imgEl.addEventListener('load', () => renderStage(), sig);
+
+      tabsEl.addEventListener('click', e => {
+        const b = e.target.closest('[data-ctx-tab]');
+        if (!b || !stateMap[b.dataset.ctxTab]) return;
+        activeCtxKey = b.dataset.ctxTab;
+        applyCtxLayout();
+      }, sig);
+
+      previewsEl.addEventListener('click', e => {
+        const item = e.target.closest('[data-ctx-preview]');
+        if (!item || !stateMap[item.dataset.ctxPreview]) return;
+        activeCtxKey = item.dataset.ctxPreview;
+        applyCtxLayout();
+      }, sig);
+
+      // Pointer drag inside the frame
+      frameEl.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        frameEl.focus({ preventScroll: true });
+        try { frameEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        frameEl.classList.add('is-dragging');
+        const cur = stateMap[activeCtxKey];
+        dragState = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origX: cur.x,
+          origY: cur.y
+        };
+      }, sig);
+
+      frameEl.addEventListener('pointermove', e => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        e.preventDefault();
+        const cur = stateMap[activeCtxKey];
+        const dx = e.clientX - dragState.startX;
+        const dy = e.clientY - dragState.startY;
+        const { W_c, H_c, overflowX, overflowY } = computeMetrics(activeCtx(), cur.zoom);
+        const effX = overflowX > 1 ? overflowX : W_c;
+        const effY = overflowY > 1 ? overflowY : H_c;
+        cur.x = clampNum(dragState.origX - (dx / effX) * 100, 0, 100);
+        cur.y = clampNum(dragState.origY - (dy / effY) * 100, 0, 100);
+        renderStage();
+      }, sig);
+
+      const endDrag = e => {
+        if (!dragState || (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId)) return;
+        try { frameEl.releasePointerCapture(dragState.pointerId); } catch { /* ignore */ }
+        dragState = null;
+        frameEl.classList.remove('is-dragging');
+      };
+      frameEl.addEventListener('pointerup', endDrag, sig);
+      frameEl.addEventListener('pointercancel', endDrag, sig);
+
+      // Mouse wheel zoom over stage
+      stageEl.addEventListener('wheel', e => {
+        e.preventDefault();
+        const delta = -e.deltaY * 0.0018;
+        setZoom(stateMap[activeCtxKey].zoom + delta);
+      }, { passive: false, signal: ac.signal });
+
+      // Keyboard nudging & zoom when frame is focused
+      frameEl.addEventListener('keydown', e => {
+        const cur = stateMap[activeCtxKey];
+        const step = e.shiftKey ? 5 : 1;
+        if (e.key === 'ArrowLeft') { e.preventDefault(); cur.x = clampNum(cur.x - step, 0, 100); renderStage(); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); cur.x = clampNum(cur.x + step, 0, 100); renderStage(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); cur.y = clampNum(cur.y - step, 0, 100); renderStage(); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); cur.y = clampNum(cur.y + step, 0, 100); renderStage(); }
+        else if (e.key === '+' || e.key === '=') { e.preventDefault(); setZoom(cur.zoom + 0.1); }
+        else if (e.key === '-' || e.key === '_') { e.preventDefault(); setZoom(cur.zoom - 0.1); }
+        else if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      }, sig);
+
+      // Slider & +/- controls
+      zoomInput.addEventListener('input', e => setZoom(Number(e.target.value)), sig);
+      zoomInBtn.addEventListener('click', () => setZoom(stateMap[activeCtxKey].zoom + 0.1), sig);
+      zoomOutBtn.addEventListener('click', () => setZoom(stateMap[activeCtxKey].zoom - 0.1), sig);
+
+      // Reset current context
+      resetBtn.addEventListener('click', () => {
+        stateMap[activeCtxKey] = { x: 50, y: 50, zoom: 1 };
+        renderStage();
+      }, sig);
+
+      // Sync to other context(s)
+      syncBtn.addEventListener('click', () => {
+        const cur = stateMap[activeCtxKey];
+        cfg.contexts.forEach(c => {
+          stateMap[c.key] = { ...cur };
+        });
+        renderStage();
+        toast('Position copied to all display views.');
+      }, sig);
+
+      const applyBtn = $('#crop-apply');
+      if (applyBtn) {
+        applyBtn.addEventListener('click', e => {
+          e.preventDefault();
+          finish(true);
+        }, sig);
+      }
+      cancelBtn.addEventListener('click', () => finish(false), sig);
+      closeXBtn.addEventListener('click', () => finish(false), sig);
+      formEl.addEventListener('submit', e => {
+        e.preventDefault();
+        finish(true);
+      }, sig);
+      dialog.addEventListener('close', () => finish(false), sig);
+
+      applyCtxLayout();
+      dialog.showModal();
+      frameEl.focus({ preventScroll: true });
+    });
+  }
 
   // Broken image URLs fall back to a neutral placeholder
   document.addEventListener('error', e => {
@@ -307,7 +742,7 @@
 
   const filmCard = f => `
     <article class="film-card">
-      <a class="poster" href="#/films/${f.id}" tabindex="-1" aria-hidden="true">${thumb(f.poster_path, 'fa-film')}</a>
+      <a class="poster" href="#/films/${f.id}" tabindex="-1" aria-hidden="true">${thumb(f.poster_path, 'fa-film', '', f.poster_position, 'card')}</a>
       <div class="card-body">
         <div class="row between"><span class="badge ${f.status}">${f.status}</span><span class="stars" title="${f.stars} of 5 stars">${starText(f.rating)}</span></div>
         <h3><a href="#/films/${f.id}">${esc(f.title)}</a></h3>
@@ -341,13 +776,23 @@
   }
 
   /* ---------- Film form ---------- */
-  let ff = null; // working state: { id, status, poster, images }
+  let ff = null; // working state: { id, status, poster, posterPosition, images, pendingStill }
 
   async function renderFilmForm(id) {
     loading();
     const film = id ? await api('GET', `/api/admin/films/${id}`) : null;
-    const f = film || { title: '', year: '', director: '', genre: '', cast_members: '', rating: 0, teaser: '', review: '', letterboxd_url: '', status: 'draft', metadata: null, poster_path: null, images: [] };
-    ff = { id: film ? film.id : null, status: f.status, poster: f.poster_path || null, images: f.images || [] };
+    const f = film || { title: '', year: '', director: '', genre: '', cast_members: '', rating: 0, teaser: '', review: '', letterboxd_url: '', status: 'draft', metadata: null, poster_path: null, poster_position: null, images: [] };
+    if (ff && ff.pendingStill && ff.pendingStill.previewUrl) {
+      try { URL.revokeObjectURL(ff.pendingStill.previewUrl); } catch { /* ignore */ }
+    }
+    ff = {
+      id: film ? film.id : null,
+      status: f.status,
+      poster: f.poster_path || null,
+      posterPosition: f.poster_position ? normalizePosForConfig('film_poster', f.poster_position) : null,
+      images: f.images || [],
+      pendingStill: null
+    };
     const meta = f.metadata && typeof f.metadata === 'object' ? Object.entries(f.metadata) : [];
 
     view.innerHTML = `
@@ -374,12 +819,24 @@
 
         <section class="panel"><h2>Poster</h2>
           <div class="media-row">
-            <div class="poster-box" id="poster-box"></div>
+            <div class="preview-pair">
+              <div class="preview-slot">
+                <div class="poster-box" id="poster-box" style="width:120px;height:160px" title="Click to position Film Card view"></div>
+                <span class="preview-slot-lbl">Card (3:4)</span>
+              </div>
+              <div class="preview-slot">
+                <div class="poster-box" id="poster-box-modal" style="width:107px;height:160px" title="Click to position Review Bubble view"></div>
+                <span class="preview-slot-lbl">Bubble (2:3)</span>
+              </div>
+            </div>
             <div class="media-ctrl">
               <label class="label" for="poster-file">Upload poster (jpg, png, webp · max ${MAX_MB.image} MB)</label>
               <input type="file" id="poster-file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
-              <div class="actions"><button type="button" class="btn small danger" id="poster-remove">Remove poster</button></div>
-              <p class="hint">Uploading replaces the current poster once you save the review.</p>
+              <div class="actions">
+                <button type="button" class="btn small" id="poster-pos"><i class="fa-solid fa-crop-simple" aria-hidden="true"></i> Adjust position</button>
+                <button type="button" class="btn small danger" id="poster-remove">Remove poster</button>
+              </div>
+              <p class="hint">Uploading opens the positioning editor for both the Film Card (3:4) and Expanded Review Bubble (2:3). Save the review to keep changes.</p>
             </div>
           </div>
         </section>
@@ -413,15 +870,51 @@
     $('#btn-publish').addEventListener('click', guard(() => ff.status === 'published' ? unpublishFilm() : saveFilm(true)));
     if (film) $('#btn-delete').addEventListener('click', guard(deleteFilm));
 
+    const editPosterPos = guard(async (initialContext = 'card', isNewUpload = false) => {
+      if (!ff.poster) return;
+      const wasDirty = dirty;
+      const res = await openPositionEditor({
+        configKey: 'film_poster',
+        src: ff.poster,
+        initialPosition: ff.posterPosition || defaultPosForConfig('film_poster'),
+        initialContext,
+        onLiveChange: pos => { ff.posterPosition = pos; drawPoster(); }
+      });
+      ff.posterPosition = res.position;
+      drawPoster();
+      if (res.applied || isNewUpload) {
+        if (ff.id) {
+          const updated = await api('PUT', `/api/admin/films/${ff.id}`, {
+            poster_path: ff.poster,
+            poster_position: ff.posterPosition
+          });
+          ff.poster = updated.poster_path;
+          ff.posterPosition = updated.poster_position ? normalizePosForConfig('film_poster', updated.poster_position) : ff.posterPosition;
+          drawPoster();
+          if (!wasDirty) setDirty(false);
+          toast('Poster and position saved.');
+        } else {
+          setDirty(true);
+        }
+      }
+    });
+
     $('#poster-file').addEventListener('change', guard(async e => {
       const file = e.target.files[0];
       if (!file) return;
       try {
         const r = await uploadFile('image', file);
-        ff.poster = r.path; drawPoster(); setDirty(true); toast('Poster uploaded — save the review to keep it.');
+        ff.poster = r.path;
+        ff.posterPosition = defaultPosForConfig('film_poster');
+        drawPoster();
+        setDirty(true);
+        await editPosterPos('card', true);
       } finally { e.target.value = ''; }
     }));
-    $('#poster-remove').addEventListener('click', () => { ff.poster = null; drawPoster(); setDirty(true); });
+    $('#poster-pos').addEventListener('click', () => editPosterPos('card'));
+    $('#poster-box').addEventListener('click', () => { if (ff.poster) editPosterPos('card'); });
+    $('#poster-box-modal').addEventListener('click', () => { if (ff.poster) editPosterPos('modal'); });
+    $('#poster-remove').addEventListener('click', () => { ff.poster = null; ff.posterPosition = null; drawPoster(); setDirty(true); });
     $('#meta-add').addEventListener('click', () => { addMetaRow('', '', false); setDirty(true); });
     $('#meta-rows').addEventListener('click', e => {
       const b = e.target.closest('[data-meta-remove]');
@@ -430,8 +923,18 @@
   }
 
   function drawPoster() {
-    $('#poster-box').innerHTML = thumb(ff.poster, 'fa-film', 'Poster preview');
-    $('#poster-remove').hidden = !ff.poster;
+    const cardBox = $('#poster-box');
+    const modalBox = $('#poster-box-modal');
+    if (cardBox) {
+      cardBox.innerHTML = thumb(ff.poster, 'fa-film', 'Poster card preview', ff.posterPosition, 'card');
+      cardBox.classList.toggle('is-clickable', !!ff.poster);
+    }
+    if (modalBox) {
+      modalBox.innerHTML = thumb(ff.poster, 'fa-film', 'Poster bubble preview', ff.posterPosition, 'modal');
+      modalBox.classList.toggle('is-clickable', !!ff.poster);
+    }
+    if ($('#poster-pos')) $('#poster-pos').hidden = !ff.poster;
+    if ($('#poster-remove')) $('#poster-remove').hidden = !ff.poster;
   }
   function drawPublishBtn() {
     const b = $('#btn-publish');
@@ -480,6 +983,7 @@
         review: val('#ff-review') || null,
         letterboxd_url: val('#ff-lb') || null,
         poster_path: ff.poster,
+        poster_position: ff.poster ? (ff.posterPosition || defaultPosForConfig('film_poster')) : null,
         metadata: Object.keys(meta).length ? meta : null
       }
     };
@@ -519,6 +1023,25 @@
         throw e;
       }
       ff.id = saved.id;
+      if (ff.pendingStill && ff.pendingStill.file) {
+        try {
+          const up = await uploadFile('image', ff.pendingStill.file);
+          const capEl = $('#still-cap');
+          const im = await api('POST', `/api/admin/films/${saved.id}/images`, {
+            image_path: up.path,
+            image_position: ff.pendingStill.position || defaultPosForConfig('film_still'),
+            caption: (capEl && capEl.value.trim()) || null,
+            sort_order: Array.isArray(ff.images) ? ff.images.length : 0
+          });
+          if (Array.isArray(ff.images)) ff.images.push(im);
+          if (ff.pendingStill.previewUrl) {
+            try { URL.revokeObjectURL(ff.pendingStill.previewUrl); } catch { /* ignore */ }
+          }
+          ff.pendingStill = null;
+        } catch (stillErr) {
+          toastError(stillErr);
+        }
+      }
       if (publish) {
         try { saved = await api('POST', `/api/admin/films/${saved.id}/publish`); toast('Review saved and published.'); }
         catch (e) { toastError(new ApiError(`Saved, but publishing failed: ${e.message}`, e.status)); }
@@ -546,6 +1069,49 @@
   }
 
   /* ---------- Stills (immediate actions, independent of the form's Save) ---------- */
+  function drawPendingStill() {
+    const wrap = $('#still-pending-wrap');
+    if (!wrap) return;
+    const ps = ff && ff.pendingStill;
+    if (!ps || !ps.previewUrl) {
+      wrap.hidden = true;
+      wrap.innerHTML = '';
+      return;
+    }
+    wrap.hidden = false;
+    wrap.innerHTML = `
+      <div class="pending-still-thumb is-clickable" id="still-pending-thumb" title="Click to adjust still position">
+        <img src="${esc(ps.previewUrl)}" alt="Selected still preview" style="${posStyle(ps.position, 'still')}">
+      </div>
+      <div style="flex:1;min-width:160px">
+        <div class="small"><strong>${esc(ps.file.name)}</strong> <span class="muted">ready to upload</span></div>
+        <div class="actions" style="margin-top:.4rem">
+          <button type="button" class="btn small" id="still-pending-pos"><i class="fa-solid fa-crop-simple" aria-hidden="true"></i> Adjust position</button>
+        </div>
+      </div>`;
+    const openPendingEditor = guard(async () => {
+      if (!ff.pendingStill) return;
+      const res = await openPositionEditor({
+        configKey: 'film_still',
+        src: ff.pendingStill.previewUrl,
+        initialPosition: ff.pendingStill.position,
+        onLiveChange: pos => {
+          if (ff.pendingStill) {
+            ff.pendingStill.position = pos;
+            const img = $('#still-pending-thumb img');
+            if (img) img.style.cssText = posStyle(pos, 'still');
+          }
+        }
+      });
+      if (ff.pendingStill) {
+        ff.pendingStill.position = res.position;
+        drawPendingStill();
+      }
+    });
+    $('#still-pending-pos').addEventListener('click', openPendingEditor);
+    $('#still-pending-thumb').addEventListener('click', openPendingEditor);
+  }
+
   function drawStills() {
     const body = $('#stills-body');
     if (!ff.id) {
@@ -555,29 +1121,104 @@
     body.innerHTML = `
       ${ff.images.length ? `<div class="stills">${ff.images.map(im => `
         <figure class="still" style="margin:0">
-          <div class="thumb">${thumb(im.image_path, 'fa-image', im.caption || 'Still image')}</div>
+          <div class="thumb is-clickable" data-still-pos="${im.id}" title="Click to adjust position">${thumb(im.image_path, 'fa-image', im.caption || 'Still image', im.image_position, 'still')}</div>
           <p>${esc(im.caption || 'No caption')}</p>
-          <button type="button" class="btn small danger" data-still="${im.id}">Remove</button>
+          <div class="still-actions">
+            <button type="button" class="btn small" data-still-pos="${im.id}"><i class="fa-solid fa-crop-simple" aria-hidden="true"></i> Position</button>
+            <button type="button" class="btn small danger" data-still="${im.id}">Remove</button>
+          </div>
         </figure>`).join('')}</div>` : '<p class="muted">No still images yet.</p>'}
       <div class="grid-2">
         <div class="field"><label for="still-file">Add still (jpg, png, webp · max ${MAX_MB.image} MB)</label><input type="file" id="still-file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></div>
         <div class="field"><label for="still-cap">Caption (optional)</label><input id="still-cap" maxlength="200"></div>
       </div>
+      <div id="still-pending-wrap" class="pending-still-bar" hidden></div>
       <button type="button" class="btn" id="still-add">Upload still</button>
-      <p class="hint">Stills are added or removed immediately — you don't need to press Save.</p>`;
+      <p class="hint">Selecting an image lets you position it before uploading. Stills are added or removed immediately — you don't need to press Save.</p>`;
+
+    drawPendingStill();
+
+    $('#still-file').addEventListener('change', guard(async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (!IMAGE_EXT.includes(ext)) {
+        e.target.value = '';
+        throw new ApiError(`Unsupported image file. Allowed: ${IMAGE_EXT.join(', ')}.`, 0);
+      }
+      if (file.size > MAX_MB.image * 1024 * 1024) {
+        e.target.value = '';
+        throw new ApiError(`File is too large (max ${MAX_MB.image} MB for image files).`, 0);
+      }
+      if (ff.pendingStill && ff.pendingStill.previewUrl) {
+        try { URL.revokeObjectURL(ff.pendingStill.previewUrl); } catch { /* ignore */ }
+      }
+      const previewUrl = URL.createObjectURL(file);
+      ff.pendingStill = { file, previewUrl, position: defaultPosForConfig('film_still') };
+      drawPendingStill();
+      const res = await openPositionEditor({
+        configKey: 'film_still',
+        src: previewUrl,
+        initialPosition: ff.pendingStill.position,
+        onLiveChange: pos => {
+          if (ff.pendingStill) {
+            ff.pendingStill.position = pos;
+            const img = $('#still-pending-thumb img');
+            if (img) img.style.cssText = posStyle(pos, 'still');
+          }
+        }
+      });
+      if (ff.pendingStill) {
+        ff.pendingStill.position = res.position;
+        drawPendingStill();
+      }
+    }));
 
     $('#still-add').addEventListener('click', guard(async e => {
-      const file = $('#still-file').files[0];
+      const file = (ff.pendingStill && ff.pendingStill.file) || $('#still-file').files[0];
       if (!file) throw new ApiError('Choose an image file first.', 0);
+      const pos = ff.pendingStill ? ff.pendingStill.position : defaultPosForConfig('film_still');
       await busy(e.currentTarget, async () => {
         const up = await uploadFile('image', file);
         const im = await api('POST', `/api/admin/films/${ff.id}/images`, {
-          image_path: up.path, caption: $('#still-cap').value.trim() || null, sort_order: ff.images.length
+          image_path: up.path,
+          image_position: pos,
+          caption: $('#still-cap').value.trim() || null,
+          sort_order: ff.images.length
         });
         ff.images.push(im);
       });
+      if (ff.pendingStill && ff.pendingStill.previewUrl) {
+        try { URL.revokeObjectURL(ff.pendingStill.previewUrl); } catch { /* ignore */ }
+      }
+      ff.pendingStill = null;
       toast('Still added.'); drawStills();
     }));
+
+    body.querySelectorAll('[data-still-pos]').forEach(el => el.addEventListener('click', guard(async () => {
+      const im = ff.images.find(i => String(i.id) === el.dataset.stillPos);
+      if (!im) return;
+      const res = await openPositionEditor({
+        configKey: 'film_still',
+        src: im.image_path,
+        initialPosition: im.image_position || defaultPosForConfig('film_still'),
+        onLiveChange: pos => {
+          const thumbImg = body.querySelector(`.thumb[data-still-pos="${im.id}"] img`);
+          if (thumbImg) thumbImg.style.cssText = posStyle(pos, 'still');
+        }
+      });
+      if (!res.applied) {
+        drawStills();
+        return;
+      }
+      const updated = await api('PUT', `/api/admin/films/images/${im.id}`, {
+        image_position: res.position
+      });
+      im.image_position = updated.image_position;
+      toast('Still position saved.');
+      drawStills();
+    })));
+
     body.querySelectorAll('[data-still]').forEach(b => b.addEventListener('click', guard(async () => {
       if (!await confirmDialog({ title: 'Remove still?', message: 'This image will be detached from the review.', confirmText: 'Remove' })) return;
       await api('DELETE', `/api/admin/films/images/${b.dataset.still}`);
@@ -611,7 +1252,7 @@
     if (!tracks.length) { el.innerHTML = '<div class="empty">No tracks yet. Add your first track to give the turntable something to play.</div>'; return; }
     el.innerHTML = tracks.map(t => `
       <article class="track ${t.is_current ? 'is-current' : ''}">
-        <div class="thumb">${thumb(t.album_art_path, 'fa-compact-disc', t.album ? `${t.album} artwork` : '')}</div>
+        <div class="thumb">${thumb(t.album_art_path, 'fa-compact-disc', t.album ? `${t.album} artwork` : '', t.album_art_position, 'disc')}</div>
         <div class="info">
           <h3>${esc(t.title)} ${t.is_current ? '<span class="badge current">Current</span>' : ''}</h3>
           <p class="muted small">${esc([t.artist, t.album].filter(Boolean).join(' — ') || 'Unknown artist')}${t.audio_format ? ` · ${esc(t.audio_format.toUpperCase())}` : ''}</p>
@@ -650,7 +1291,11 @@
 
   function openTrackForm(t) {
     if (tf && !closeTrackForm()) return;
-    tf = { id: t ? t.id : null, art: t ? t.album_art_path : null };
+    tf = {
+      id: t ? t.id : null,
+      art: t ? t.album_art_path : null,
+      artPosition: t ? (t.album_art_position ? normalizePosForConfig('track_art', t.album_art_position) : null) : null
+    };
     $('#track-form-wrap').innerHTML = `
       <form id="track-form" class="panel" novalidate aria-labelledby="tf-h">
         <h2 id="tf-h">${t ? 'Edit track' : 'Add track'}</h2>
@@ -666,9 +1311,22 @@
           <input type="file" id="tf-audio-file" accept=".mp3,.ogg,.wav,.flac,.m4a,audio/*" style="margin-top:.4rem" aria-label="Upload audio file">
           <div id="tf-audio-prev" style="margin-top:.5rem"></div></div>
         <div class="field"><span class="label">Album artwork</span>
-          <div class="media-row"><div class="poster-box" id="tf-art-box" style="width:100px;height:100px;border-radius:50%"></div>
+          <div class="media-row">
+            <div class="preview-pair">
+              <div class="preview-slot">
+                <div class="poster-box" id="tf-art-player-box" style="width:96px;height:96px;border-radius:10px" title="Turntable cover preview (1:1)"></div>
+                <span class="preview-slot-label">Player cover</span>
+              </div>
+              <div class="preview-slot">
+                <div class="poster-box" id="tf-art-box" style="width:96px;height:96px;border-radius:50%" title="Disc thumbnail preview (circle)"></div>
+                <span class="preview-slot-label">Disc thumb</span>
+              </div>
+            </div>
             <div class="media-ctrl"><input type="file" id="tf-art-file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Upload artwork">
-              <div class="actions"><button type="button" class="btn small danger" id="tf-art-remove">Remove artwork</button></div></div></div></div>
+              <div class="actions">
+                <button type="button" class="btn small" id="tf-art-pos">Adjust position</button>
+                <button type="button" class="btn small danger" id="tf-art-remove">Remove artwork</button>
+              </div></div></div></div>
         <div class="actions"><button class="btn primary" type="submit">${t ? 'Save track' : 'Add track'}</button>
           <button class="btn" type="button" id="tf-cancel">Cancel</button><span id="dirty-note" class="dirty-note" hidden>● Unsaved changes</span></div>
       </form>`;
@@ -685,17 +1343,70 @@
         $('#tf-audio').value = r.path; drawAudioPreview(); setDirty(true); toast('Audio uploaded — save the track to keep it.');
       } finally { e.target.value = ''; }
     }));
+
+    async function editTrackArtPos(startCtx = 'player', isNewUpload = false) {
+      if (!tf.art) return;
+      const wasDirty = dirty;
+      const res = await openPositionEditor({
+        configKey: 'track_art',
+        src: tf.art,
+        initialPosition: tf.artPosition || defaultPosForConfig('track_art'),
+        initialContext: typeof startCtx === 'string' ? startCtx : 'player',
+        onLiveChange: pos => { tf.artPosition = pos; drawTrackArt(); }
+      });
+      tf.artPosition = res.position;
+      drawTrackArt();
+      if (res.applied || isNewUpload === true) {
+        if (tf.id) {
+          const updated = await api('PUT', `/api/admin/tracks/${tf.id}`, {
+            album_art_path: tf.art,
+            album_art_position: tf.artPosition
+          });
+          tf.art = updated.album_art_path;
+          tf.artPosition = updated.album_art_position ? normalizePosForConfig('track_art', updated.album_art_position) : tf.artPosition;
+          drawTrackArt();
+          tracks = await api('GET', '/api/tracks');
+          drawTracks();
+          if (!wasDirty) setDirty(false);
+          toast('Artwork and position saved.');
+        } else {
+          setDirty(true);
+        }
+      }
+    }
+
     $('#tf-art-file').addEventListener('change', guard(async e => {
       const file = e.target.files[0]; if (!file) return;
-      try { const r = await uploadFile('image', file); tf.art = r.path; drawTrackArt(); setDirty(true); }
+      try {
+        const r = await uploadFile('image', file);
+        tf.art = r.path;
+        tf.artPosition = defaultPosForConfig('track_art');
+        drawTrackArt();
+        setDirty(true);
+        await editTrackArtPos('player', true);
+      }
       finally { e.target.value = ''; }
     }));
-    $('#tf-art-remove').addEventListener('click', () => { tf.art = null; drawTrackArt(); setDirty(true); });
+    $('#tf-art-pos').addEventListener('click', guard(() => editTrackArtPos('player')));
+    $('#tf-art-player-box').addEventListener('click', guard(() => { if (tf.art) editTrackArtPos('player'); }));
+    $('#tf-art-box').addEventListener('click', guard(() => { if (tf.art) editTrackArtPos('disc'); }));
+    $('#tf-art-remove').addEventListener('click', () => { tf.art = null; tf.artPosition = null; drawTrackArt(); setDirty(true); });
     $('#tf-title').focus();
   }
 
   function drawTrackArt() {
-    $('#tf-art-box').innerHTML = thumb(tf.art, 'fa-compact-disc', 'Artwork preview');
+    const playerBox = $('#tf-art-player-box');
+    const discBox = $('#tf-art-box');
+    if (playerBox) {
+      playerBox.innerHTML = thumb(tf.art, 'fa-compact-disc', 'Player cover preview', tf.artPosition, 'player');
+      playerBox.classList.toggle('is-clickable', !!tf.art);
+    }
+    if (discBox) {
+      discBox.innerHTML = thumb(tf.art, 'fa-compact-disc', 'Artwork preview', tf.artPosition, 'disc');
+      discBox.classList.toggle('is-clickable', !!tf.art);
+    }
+    const posBtn = $('#tf-art-pos');
+    if (posBtn) posBtn.hidden = !tf.art;
     $('#tf-art-remove').hidden = !tf.art;
   }
   function drawAudioPreview() {
@@ -716,7 +1427,14 @@
 
   async function saveTrack() {
     const v = id => $(id).value.trim();
-    const data = { title: v('#tf-title'), artist: v('#tf-artist') || null, album: v('#tf-album') || null, audio_path: v('#tf-audio'), album_art_path: tf.art };
+    const data = {
+      title: v('#tf-title'),
+      artist: v('#tf-artist') || null,
+      album: v('#tf-album') || null,
+      audio_path: v('#tf-audio'),
+      album_art_path: tf.art,
+      album_art_position: tf.art ? (tf.artPosition || defaultPosForConfig('track_art')) : null
+    };
     const errs = [];
     if (!data.title) errs.push('Title is required.');
     const ae = audioError(data.audio_path); if (ae) errs.push(ae);
@@ -736,7 +1454,7 @@
 
   /* ---------- Projects ---------- */
   let projects = [];
-  let pf = null; // project form state: { id, image }
+  let pf = null; // project form state: { id, image, imagePosition }
 
   async function renderProjects(openTarget = null) {
     loading();
@@ -765,7 +1483,7 @@
     }
     el.innerHTML = projects.map(p => `
       <article class="project-card" data-project-id="${p.id}">
-        <div class="thumb">${thumb(p.image_path, 'fa-diagram-project', p.title)}</div>
+        <div class="thumb">${thumb(p.image_path, 'fa-diagram-project', p.title, p.image_position, 'card')}</div>
         <div class="info">
           <h3>
             <span>${esc(p.title)}</span>
@@ -818,7 +1536,11 @@
 
   function openProjectForm(p) {
     if (pf && !closeProjectForm()) return;
-    pf = { id: p ? p.id : null, image: p ? (p.image_path || null) : null };
+    pf = {
+      id: p ? p.id : null,
+      image: p ? (p.image_path || null) : null,
+      imagePosition: p ? (p.image_position ? normalizePosForConfig('project_image', p.image_position) : null) : null
+    };
     $('#project-form-wrap').innerHTML = `
       <form id="project-form" class="panel" novalidate aria-labelledby="pf-h">
         <h2 id="pf-h">${p ? `Edit project: ${esc(p.title)}` : 'Add project'}</h2>
@@ -839,10 +1561,13 @@
         <div class="field"><label for="pf-desc">Description</label><textarea id="pf-desc" rows="4" maxlength="20000">${esc(p ? p.description || '' : '')}</textarea></div>
         <div class="field"><span class="label">Project image <span class="muted small">(optional)</span></span>
           <div class="media-row">
-            <div class="poster-box" id="pf-img-box" style="width:110px;height:110px"></div>
+            <div class="poster-box" id="pf-img-box" style="width:110px;height:110px" title="Project card image preview (1:1)"></div>
             <div class="media-ctrl">
               <input type="file" id="pf-img-file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Upload project image">
-              <div class="actions"><button type="button" class="btn small danger" id="pf-img-remove">Remove image</button></div>
+              <div class="actions">
+                <button type="button" class="btn small" id="pf-img-pos">Adjust position</button>
+                <button type="button" class="btn small danger" id="pf-img-remove">Remove image</button>
+              </div>
               <p class="hint">Optional thumbnail (jpg, png, webp · max ${MAX_MB.image} MB).</p>
             </div>
           </div>
@@ -859,23 +1584,63 @@
     form.addEventListener('change', () => setDirty(true));
     form.addEventListener('submit', e => { e.preventDefault(); guard(saveProject)(); });
     $('#pf-cancel').addEventListener('click', () => closeProjectForm());
+
+    async function editProjectImgPos(isNewUpload = false) {
+      if (!pf.image) return;
+      const wasDirty = dirty;
+      const res = await openPositionEditor({
+        configKey: 'project_image',
+        src: pf.image,
+        initialPosition: pf.imagePosition || defaultPosForConfig('project_image'),
+        onLiveChange: pos => { pf.imagePosition = pos; drawProjectImage(); }
+      });
+      pf.imagePosition = res.position;
+      drawProjectImage();
+      if (res.applied || isNewUpload === true) {
+        if (pf.id) {
+          const updated = await api('PUT', `/api/admin/projects/${pf.id}`, {
+            image_path: pf.image,
+            image_position: pf.imagePosition
+          });
+          pf.image = updated.image_path;
+          pf.imagePosition = updated.image_position ? normalizePosForConfig('project_image', updated.image_position) : pf.imagePosition;
+          drawProjectImage();
+          projects = await api('GET', '/api/admin/projects');
+          drawProjects();
+          if (!wasDirty) setDirty(false);
+          toast('Project image and position saved.');
+        } else {
+          setDirty(true);
+        }
+      }
+    }
+
     $('#pf-img-file').addEventListener('change', guard(async e => {
       const file = e.target.files[0];
       if (!file) return;
       try {
         const r = await uploadFile('image', file);
         pf.image = r.path;
+        pf.imagePosition = defaultPosForConfig('project_image');
         drawProjectImage();
         setDirty(true);
-        toast('Image uploaded — save the project to keep it.');
+        await editProjectImgPos(true);
       } finally { e.target.value = ''; }
     }));
-    $('#pf-img-remove').addEventListener('click', () => { pf.image = null; drawProjectImage(); setDirty(true); });
+    $('#pf-img-pos').addEventListener('click', guard(() => editProjectImgPos(false)));
+    $('#pf-img-box').addEventListener('click', guard(() => { if (pf.image) editProjectImgPos(false); }));
+    $('#pf-img-remove').addEventListener('click', () => { pf.image = null; pf.imagePosition = null; drawProjectImage(); setDirty(true); });
     $('#pf-title').focus();
   }
 
   function drawProjectImage() {
-    $('#pf-img-box').innerHTML = thumb(pf.image, 'fa-diagram-project', 'Project image preview');
+    const box = $('#pf-img-box');
+    if (box) {
+      box.innerHTML = thumb(pf.image, 'fa-diagram-project', 'Project image preview', pf.imagePosition, 'card');
+      box.classList.toggle('is-clickable', !!pf.image);
+    }
+    const posBtn = $('#pf-img-pos');
+    if (posBtn) posBtn.hidden = !pf.image;
     $('#pf-img-remove').hidden = !pf.image;
   }
 
@@ -898,7 +1663,8 @@
       source_url: v('#pf-source') || null,
       live_url: v('#pf-live') || null,
       description: v('#pf-desc') || null,
-      image_path: pf.image
+      image_path: pf.image,
+      image_position: pf.image ? (pf.imagePosition || defaultPosForConfig('project_image')) : null
     };
     const errs = [];
     if (!data.title) errs.push('Title is required.');
@@ -926,12 +1692,15 @@
   }
 
   /* ---------- About Me ---------- */
-  let af = null; // about form state: { avatar }
+  let af = null; // about form state: { avatar, avatarPosition }
 
   async function renderAbout() {
     loading();
     const a = await api('GET', '/api/admin/about');
-    af = { avatar: a.avatar_path || null };
+    af = {
+      avatar: a.avatar_path || null,
+      avatarPosition: a.avatar_position ? normalizePosForConfig('about_avatar', a.avatar_position) : null
+    };
     const skillsStr = Array.isArray(a.skills) ? a.skills.join(', ') : (a.skills_text || '');
     view.innerHTML = `
       ${pageHead('About Me', 'Edit your profile, bio, skills and avatar displayed on the public site.',
@@ -953,11 +1722,12 @@
 
         <section class="panel"><h2>Avatar image</h2>
           <div class="media-row">
-            <div class="poster-box" id="ab-avatar-box" style="width:110px;height:110px;border-radius:16px"></div>
+            <div class="poster-box" id="ab-avatar-box" style="width:110px;height:110px;border-radius:16px" title="About Me avatar preview (1:1)"></div>
             <div class="media-ctrl">
               <label class="label" for="ab-avatar-file">Upload new avatar (jpg, png, webp · max ${MAX_MB.image} MB)</label>
               <input type="file" id="ab-avatar-file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
               <div class="actions">
+                <button type="button" class="btn small" id="ab-avatar-pos">Adjust position</button>
                 <button type="button" class="btn small" id="ab-avatar-default">Use default photo</button>
                 <button type="button" class="btn small danger" id="ab-avatar-remove">Remove avatar</button>
               </div>
@@ -978,24 +1748,54 @@
     form.addEventListener('input', () => setDirty(true));
     form.addEventListener('change', () => setDirty(true));
     $('#ab-reset').addEventListener('click', () => { setDirty(false); renderAbout().then(focusHeading); });
+
+    async function editAboutAvatarPos(isNewUpload = false) {
+      if (!af.avatar) return;
+      const wasDirty = dirty;
+      const res = await openPositionEditor({
+        configKey: 'about_avatar',
+        src: af.avatar,
+        initialPosition: af.avatarPosition || defaultPosForConfig('about_avatar'),
+        onLiveChange: pos => { af.avatarPosition = pos; drawAboutAvatar(); }
+      });
+      af.avatarPosition = res.position;
+      drawAboutAvatar();
+      if (res.applied || isNewUpload === true) {
+        const updated = await api('PUT', '/api/admin/about', {
+          avatar_path: af.avatar,
+          avatar_position: af.avatarPosition
+        });
+        af.avatar = updated.avatar_path;
+        af.avatarPosition = updated.avatar_position ? normalizePosForConfig('about_avatar', updated.avatar_position) : af.avatarPosition;
+        drawAboutAvatar();
+        if (!wasDirty) setDirty(false);
+        toast('Avatar and position saved.');
+      }
+    }
+
     $('#ab-avatar-file').addEventListener('change', guard(async e => {
       const file = e.target.files[0];
       if (!file) return;
       try {
         const r = await uploadFile('image', file);
         af.avatar = r.path;
+        af.avatarPosition = defaultPosForConfig('about_avatar');
         drawAboutAvatar();
         setDirty(true);
-        toast('Avatar uploaded — save the profile to keep it.');
+        await editAboutAvatarPos(true);
       } finally { e.target.value = ''; }
     }));
+    $('#ab-avatar-pos').addEventListener('click', guard(() => editAboutAvatarPos(false)));
+    $('#ab-avatar-box').addEventListener('click', guard(() => { if (af.avatar) editAboutAvatarPos(false); }));
     $('#ab-avatar-default').addEventListener('click', () => {
       af.avatar = '/images/iancu.jpeg';
+      af.avatarPosition = defaultPosForConfig('about_avatar');
       drawAboutAvatar();
       setDirty(true);
     });
     $('#ab-avatar-remove').addEventListener('click', () => {
       af.avatar = null;
+      af.avatarPosition = null;
       drawAboutAvatar();
       setDirty(true);
     });
@@ -1006,7 +1806,13 @@
   }
 
   function drawAboutAvatar() {
-    $('#ab-avatar-box').innerHTML = thumb(af.avatar, 'fa-user', 'Avatar preview');
+    const box = $('#ab-avatar-box');
+    if (box) {
+      box.innerHTML = thumb(af.avatar, 'fa-user', 'Avatar preview', af.avatarPosition, 'avatar');
+      box.classList.toggle('is-clickable', !!af.avatar);
+    }
+    const posBtn = $('#ab-avatar-pos');
+    if (posBtn) posBtn.hidden = !af.avatar;
     $('#ab-avatar-remove').hidden = !af.avatar;
   }
 
@@ -1018,7 +1824,8 @@
       location: v('#ab-location') || null,
       bio: v('#ab-bio'),
       skills: v('#ab-skills') || null,
-      avatar_path: af.avatar
+      avatar_path: af.avatar,
+      avatar_position: af.avatar ? (af.avatarPosition || defaultPosForConfig('about_avatar')) : null
     };
     const errs = [];
     if (!payload.name) errs.push('Name / Heading is required.');

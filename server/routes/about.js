@@ -11,7 +11,8 @@ const ABOUT_SCHEMA = {
   location: x => v.optText(x, v.LIMITS.short, 'location'),
   bio: x => v.optText(x, v.LIMITS.review, 'bio'),
   skills: x => v.optList(x, 'skills'),
-  avatar_path: x => v.optMediaPath(x, 'images', 'avatar_path')
+  avatar_path: x => v.optMediaPath(x, 'images', 'avatar_path'),
+  avatar_position: x => v.optImagePosition(x, 'avatar_position')
 };
 
 function present(row) {
@@ -24,6 +25,7 @@ function present(row) {
     skills: row.skills ? row.skills.split(',').map(s => s.trim()).filter(Boolean) : [],
     skills_text: row.skills || '',
     avatar_path: row.avatar_path,
+    avatar_position: v.parseImagePosition(row.avatar_position),
     updated_at: row.updated_at
   };
 }

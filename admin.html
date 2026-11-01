@@ -77,6 +77,57 @@
     </form>
   </dialog>
 
+  <dialog id="crop-dialog" class="crop-dialog" aria-labelledby="crop-title">
+    <form method="dialog" id="crop-form">
+      <div class="crop-head">
+        <div>
+          <h2 id="crop-title" class="font-retro">Position Image</h2>
+          <p id="crop-sub" class="muted small">Drag the image inside the frame · Scroll or slide to zoom.</p>
+        </div>
+        <button type="button" class="btn small" id="crop-close-x" aria-label="Cancel"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+
+      <div id="crop-tabs" class="crop-tabs" role="tablist" aria-label="Display contexts" hidden></div>
+
+      <div class="crop-workspace">
+        <div class="crop-stage-col">
+          <div class="crop-stage" id="crop-stage">
+            <div id="crop-frame" class="crop-frame" tabindex="0" aria-label="Interactive image positioning frame. Drag or use arrow keys to move, scroll or use plus and minus keys to zoom.">
+              <img id="crop-img" src="" alt="Crop preview" draggable="false">
+              <div class="crop-grid-overlay" aria-hidden="true"></div>
+            </div>
+          </div>
+          <div class="crop-controls">
+            <div class="crop-zoom-row">
+              <label for="crop-zoom" class="label" style="margin:0">Zoom</label>
+              <button type="button" class="btn small" id="crop-zoom-out" title="Zoom out" aria-label="Zoom out"><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
+              <input type="range" id="crop-zoom" min="1" max="3" step="0.01" value="1" aria-label="Zoom level">
+              <button type="button" class="btn small" id="crop-zoom-in" title="Zoom in" aria-label="Zoom in"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
+              <output id="crop-zoom-val" for="crop-zoom">100%</output>
+            </div>
+            <div class="crop-meta-row">
+              <span id="crop-coords" class="muted small crop-mono">Center: 50% · 50%</span>
+              <div class="crop-reset-btns">
+                <button type="button" class="btn small" id="crop-sync" hidden><i class="fa-solid fa-clone" aria-hidden="true"></i> Copy to other view</button>
+                <button type="button" class="btn small" id="crop-reset"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="crop-preview-col">
+          <span class="label">Live Display Preview</span>
+          <div id="crop-previews" class="crop-previews"></div>
+        </div>
+      </div>
+
+      <div class="actions end crop-footer">
+        <button type="button" class="btn" id="crop-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="crop-apply" value="apply"><i class="fa-solid fa-check" aria-hidden="true"></i> Apply position</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toasts" class="toasts" aria-live="polite"></div>
 </body>
 </html>

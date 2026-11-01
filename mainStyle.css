@@ -572,11 +572,13 @@
        Film Review Modal — Desktop Two-Column & Mobile Responsive Layout
        ========================================================================== */
 
-    #film-modal {
+    #film-modal,
+    #captcha-modal {
       will-change: opacity, backdrop-filter;
     }
 
-    .film-modal-card {
+    .film-modal-card,
+    .captcha-modal-card {
       background: linear-gradient(145deg, rgba(24, 18, 15, 0.98) 0%, rgba(14, 10, 9, 0.98) 100%);
       transform-origin: center center;
       will-change: transform, opacity;
@@ -733,7 +735,9 @@
       .panel-close-btn,
       .panel-dock-btn,
       .film-modal-card,
-      #film-modal {
+      #film-modal,
+      .captcha-modal-card,
+      #captcha-modal {
         transition: none !important;
         animation: none !important;
       }

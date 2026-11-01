@@ -12,13 +12,17 @@ const PROJECT_SCHEMA = {
   source_url: x => v.optHttpUrl(x, 'source_url'),
   live_url: x => v.optHttpUrl(x, 'live_url'),
   image_path: x => v.optMediaPath(x, 'images', 'image_path'),
+  image_position: x => v.optImagePosition(x, 'image_position'),
   status: v.optStatus,
   sort_order: v.optSortOrder
 };
 const PROJECT_COLUMNS = Object.keys(PROJECT_SCHEMA);
 
 function present(project) {
-  return { ...project };
+  return {
+    ...project,
+    image_position: v.parseImagePosition(project.image_position)
+  };
 }
 
 function badId(res) {

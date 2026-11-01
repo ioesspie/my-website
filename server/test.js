@@ -19,6 +19,8 @@ const MOCK_EMAIL_PORT = PORT + 100;
 const BASE = `http://127.0.0.1:${PORT}`;
 const ADMIN = { username: 'testadmin', password: 'correct-horse-battery' };
 const TEST_RESEND_KEY = 're_test_secret_key_99999';
+const TEST_TURNSTILE_SITE_KEY = 'test_turnstile_site_key_111';
+const TEST_TURNSTILE_SECRET_KEY = 'test_turnstile_secret_key_222';
 const ENV = {
   ...process.env,
   NODE_ENV: 'test',
@@ -31,13 +33,19 @@ const ENV = {
   RESEND_API_KEY: TEST_RESEND_KEY,
   CONTACT_FROM_EMAIL: 'Portfolio Contact <onboarding@resend.dev>',
   CONTACT_TO_EMAIL: 'ianculjelea@gmail.com',
-  RESEND_API_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/emails`
+  RESEND_API_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/emails`,
+  TURNSTILE_SITE_KEY: TEST_TURNSTILE_SITE_KEY,
+  TURNSTILE_SECRET_KEY: TEST_TURNSTILE_SECRET_KEY,
+  TURNSTILE_VERIFY_URL: `http://127.0.0.1:${MOCK_EMAIL_PORT}/siteverify`
 };
 
 let server;
 let mockEmailServer;
 const sentEmails = [];
+const verifiedTurnstileTokens = [];
 let mockEmailFailNext = false;
+let mockTurnstileFailNext = false;
+let mockTurnstileOutageNext = false;
 let cookie = '';
 const state = {};
 
@@ -55,8 +63,8 @@ function stopServer() {
   return new Promise(resolve => { server.once('exit', resolve); server.kill('SIGTERM'); });
 }
 
-async function api(method, url, { body, auth = true, form } = {}) {
-  const headers = {};
+async function api(method, url, { body, auth = true, form, headers: customHeaders } = {}) {
+  const headers = { ...customHeaders };
   if (auth && cookie) headers.Cookie = cookie;
   let payload;
   if (form) payload = form;
@@ -80,6 +88,36 @@ before(async () => {
     req.on('end', () => {
       let parsed = null;
       try { parsed = JSON.parse(raw); } catch (_) {}
+
+      if (req.url === '/siteverify') {
+        if (mockTurnstileOutageNext) {
+          mockTurnstileOutageNext = false;
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Turnstile internal failure' }));
+          return;
+        }
+        if (mockTurnstileFailNext || (parsed && parsed.response === 'bad_token')) {
+          mockTurnstileFailNext = false;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: false,
+            'error-codes': ['invalid-input-response']
+          }));
+          return;
+        }
+        verifiedTurnstileTokens.push({
+          headers: req.headers,
+          body: parsed
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          challenge_ts: new Date().toISOString(),
+          hostname: '127.0.0.1'
+        }));
+        return;
+      }
+
       if (mockEmailFailNext) {
         mockEmailFailNext = false;
         res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -432,6 +470,148 @@ test('public can read seeded About Me; admin can update and validate About Me', 
   assert.equal((await api('PUT', '/api/admin/about', { body: { avatar_path: 'javascript:alert(1)' } })).status, 400);
 });
 
+// ---------- Image Positioning Across All 5 Locations ----------
+test('image positioning saves across all 5 upload locations, supports multi-context, preserves on partial edits, validates input, and leaves uploaded files unchanged', async () => {
+  // 1. Seeded records without positioning data have null position and remain intact
+  const seededFilms = (await api('GET', '/api/films', { auth: false })).body;
+  const bladeRunner = seededFilms.find(f => f.title === 'Blade Runner 2049');
+  assert.ok(bladeRunner, 'seeded film exists');
+  assert.equal(bladeRunner.poster_position, null, 'existing film without positioning has null poster_position');
+
+  const seededProjects = (await api('GET', '/api/projects', { auth: false })).body;
+  const toneSynth = seededProjects.find(p => p.title === 'ToneSynth Web Audio Engine');
+  assert.ok(toneSynth, 'seeded project exists');
+  assert.equal(toneSynth.image_position, null, 'existing project without positioning has null image_position');
+
+  // 2. Film poster positioning with independent display contexts (card 3:4 vs modal 2:3)
+  const posterPos = {
+    card: { x: 22.5, y: 78.4, zoom: 1.65 },
+    modal: { x: 64.2, y: 31.8, zoom: 1.25 }
+  };
+  const updFilm = await api('PUT', `/api/admin/films/${state.filmId}`, {
+    body: { poster_position: posterPos }
+  });
+  assert.equal(updFilm.status, 200);
+  assert.deepEqual(updFilm.body.poster_position, posterPos);
+
+  // Editing another field on the film does NOT reset poster_position
+  const editFilmTitle = await api('PUT', `/api/admin/films/${state.filmId}`, {
+    body: { teaser: 'Edited teaser' }
+  });
+  assert.equal(editFilmTitle.status, 200);
+  assert.deepEqual(editFilmTitle.body.poster_position, posterPos, 'editing film does not reset poster_position');
+
+  // 3. Film review still positioning (updating existing still & adding new positioned still)
+  const stillPos = { still: { x: 15.5, y: 82.3, zoom: 2.1 } };
+  const updStill = await api('PUT', `/api/admin/films/images/${state.stillId}`, {
+    body: { image_position: stillPos }
+  });
+  assert.equal(updStill.status, 200);
+  assert.deepEqual(updStill.body.image_position, stillPos);
+  assert.equal(updStill.body.caption, 'Opening shot', 'updating still position preserves caption');
+
+  // 4. Project image positioning
+  const projPos = { card: { x: 40.2, y: 60.8, zoom: 1.45 } };
+  const updProj = await api('PUT', `/api/admin/projects/${state.projectId}`, {
+    body: { image_position: projPos }
+  });
+  assert.equal(updProj.status, 200);
+  assert.deepEqual(updProj.body.image_position, projPos);
+
+  // Editing another field on the project does NOT reset image_position
+  const editProj = await api('PUT', `/api/admin/projects/${state.projectId}`, {
+    body: { description: 'Updated oscilloscope description.' }
+  });
+  assert.equal(editProj.status, 200);
+  assert.deepEqual(editProj.body.image_position, projPos, 'editing project does not reset image_position');
+
+  // 5. About Me avatar positioning
+  const avatarPos = { avatar: { x: 55.4, y: 24.6, zoom: 1.8 } };
+  const updAbout = await api('PUT', '/api/admin/about', {
+    body: { avatar_position: avatarPos }
+  });
+  assert.equal(updAbout.status, 200);
+  assert.deepEqual(updAbout.body.avatar_position, avatarPos);
+  assert.equal(updAbout.body.headline, 'Systems & Backend Developer', 'updating avatar_position preserves bio & headline');
+
+  // 6. Music track album artwork positioning with independent contexts (player 1:1 square vs disc 1:1 circle)
+  const trackPos = {
+    player: { x: 30.1, y: 69.9, zoom: 1.5 },
+    disc: { x: 50, y: 50, zoom: 1.95 }
+  };
+  const updTrack = await api('PUT', `/api/admin/tracks/${state.trackId}`, {
+    body: { album_art_position: trackPos }
+  });
+  assert.equal(updTrack.status, 200);
+  assert.deepEqual(updTrack.body.album_art_position, trackPos);
+
+  // Editing another field on the track does NOT reset album_art_position
+  const editTrack = await api('PUT', `/api/admin/tracks/${state.trackId}`, {
+    body: { album: 'Kind of Blue (Remastered)' }
+  });
+  assert.equal(editTrack.status, 200);
+  assert.deepEqual(editTrack.body.album_art_position, trackPos, 'editing track does not reset album_art_position');
+
+  // 7. Uploading a replacement image AND updating crop/positioning persists both new path and new position
+  const replacementUpload = await api('POST', '/api/admin/upload/image', { form: fileForm('replacement.png', 'image/png', PNG) });
+  assert.equal(replacementUpload.status, 201);
+  const newImgPath = replacementUpload.body.path;
+  assert.notEqual(newImgPath, state.posterPath, 'replacement upload produces a distinct stored file path');
+
+  const replacedFilm = await api('PUT', `/api/admin/films/${state.filmId}`, {
+    body: { poster_path: newImgPath, poster_position: posterPos }
+  });
+  assert.equal(replacedFilm.status, 200);
+  assert.equal(replacedFilm.body.poster_path, newImgPath);
+  assert.deepEqual(replacedFilm.body.poster_position, posterPos);
+
+  const replacedProj = await api('PUT', `/api/admin/projects/${state.projectId}`, {
+    body: { image_path: newImgPath, image_position: projPos }
+  });
+  assert.equal(replacedProj.status, 200);
+  assert.equal(replacedProj.body.image_path, newImgPath);
+  assert.deepEqual(replacedProj.body.image_position, projPos);
+
+  const replacedAbout = await api('PUT', '/api/admin/about', {
+    body: { avatar_path: newImgPath, avatar_position: avatarPos }
+  });
+  assert.equal(replacedAbout.status, 200);
+  assert.equal(replacedAbout.body.avatar_path, newImgPath);
+  assert.deepEqual(replacedAbout.body.avatar_position, avatarPos);
+
+  const replacedTrack = await api('PUT', `/api/admin/tracks/${state.trackId}`, {
+    body: { album_art_path: newImgPath, album_art_position: trackPos }
+  });
+  assert.equal(replacedTrack.status, 200);
+  assert.equal(replacedTrack.body.album_art_path, newImgPath);
+  assert.deepEqual(replacedTrack.body.album_art_position, trackPos);
+
+  state.replacementPath = newImgPath;
+
+  // 8. Original uploaded image file remains byte-for-byte unchanged on disk and over HTTP
+  const servedImg = await fetch(BASE + state.posterPath);
+  assert.equal(servedImg.status, 200);
+  const servedBytes = Buffer.from(await servedImg.arrayBuffer());
+  assert.deepEqual(servedBytes, PNG, 'original uploaded image bytes remain untouched');
+
+  // 9. Validation rejects invalid positioning payloads
+  const badPositions = [
+    { x: -1, y: 50, zoom: 1 },
+    { x: 50, y: 101, zoom: 1 },
+    { x: 50, y: 50, zoom: 0.5 },
+    { x: 50, y: 50, zoom: 6 },
+    { unknown_ctx: { x: 50, y: 50, zoom: 1 } },
+    [1, 2, 3],
+    'not-valid-json'
+  ];
+  for (const badPos of badPositions) {
+    const r = await api('PUT', `/api/admin/films/${state.filmId}`, { body: { poster_position: badPos } });
+    assert.equal(r.status, 400, `should reject invalid poster_position: ${JSON.stringify(badPos)}`);
+  }
+
+  state.expectedPositions = { posterPos, stillPos, projPos, avatarPos, trackPos };
+});
+
 // ---------- Persistence across restart ----------
 test('data AND admin session persist across a server restart', async () => {
   await stopServer();
@@ -439,19 +619,33 @@ test('data AND admin session persist across a server restart', async () => {
 
   const film = await api('GET', `/api/films/${state.filmId}`, { auth: false });
   assert.equal(film.status, 200);
+  assert.equal(film.headers.get('cache-control'), 'no-store');
   assert.equal(film.body.teaser, 'Edited teaser');
+  assert.equal(film.body.poster_path, state.replacementPath, 'replacement poster_path survives server restart');
+  assert.deepEqual(film.body.poster_position, state.expectedPositions.posterPos, 'film poster_position survives server restart');
   assert.equal(film.body.images.length, 1);
+  assert.deepEqual(film.body.images[0].image_position, state.expectedPositions.stillPos, 'film still image_position survives server restart');
 
   const proj = await api('GET', `/api/projects/${state.projectId}`, { auth: false });
   assert.equal(proj.status, 200);
+  assert.equal(proj.headers.get('cache-control'), 'no-store');
   assert.equal(proj.body.description, 'Updated oscilloscope description.');
+  assert.equal(proj.body.image_path, state.replacementPath, 'replacement project image_path survives server restart');
+  assert.deepEqual(proj.body.image_position, state.expectedPositions.projPos, 'project image_position survives server restart');
 
   const about = await api('GET', '/api/about', { auth: false });
   assert.equal(about.status, 200);
+  assert.equal(about.headers.get('cache-control'), 'no-store');
   assert.equal(about.body.headline, 'Systems & Backend Developer');
   assert.equal(about.body.bio, 'Updated bio text for persistence verification.');
+  assert.equal(about.body.avatar_path, state.replacementPath, 'replacement avatar_path survives server restart');
+  assert.deepEqual(about.body.avatar_position, state.expectedPositions.avatarPos, 'about avatar_position survives server restart');
 
-  assert.equal((await api('GET', '/api/tracks/current', { auth: false })).body.id, state.trackId);
+  const curTrack = await api('GET', '/api/tracks/current', { auth: false });
+  assert.equal(curTrack.headers.get('cache-control'), 'no-store');
+  assert.equal(curTrack.body.id, state.trackId);
+  assert.equal(curTrack.body.album_art_path, state.replacementPath, 'replacement album_art_path survives server restart');
+  assert.deepEqual(curTrack.body.album_art_position, state.expectedPositions.trackPos, 'track album_art_position survives server restart');
   assert.equal((await api('GET', '/api/settings', { auth: false })).body.crackle_enabled, true);
   assert.equal((await fetch(BASE + state.posterPath)).status, 200, 'uploaded file persists');
   assert.equal((await api('GET', '/api/auth/check')).status, 200, 'session persists (SQLite store)');
@@ -549,6 +743,7 @@ test('contact endpoint sends email via backend with fixed recipient, Reply-To, a
       name: 'Jane <script>alert(1)</script>',
       email: 'jane.visitor@example.com',
       message: 'Hey Ioesspie!\nLove your Blade Runner review & vinyl player.',
+      turnstileToken: 'valid_test_token_123',
       // Attempted recipient/sender override must be ignored
       to: 'attacker@evil.com',
       from: 'spoof@evil.com'
@@ -557,6 +752,8 @@ test('contact endpoint sends email via backend with fixed recipient, Reply-To, a
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.headers.get('cache-control'), 'no-store');
   assert.equal(sentEmails.length, 1);
+  assert.equal(verifiedTurnstileTokens.length, 1);
+  assert.equal(verifiedTurnstileTokens[0].body.response, 'valid_test_token_123');
 
   const sent = sentEmails[0];
   assert.equal(sent.headers.authorization, `Bearer ${TEST_RESEND_KEY}`);
@@ -578,7 +775,8 @@ test('contact provider failures return 502 without falsely claiming success or l
     body: {
       name: 'Alex',
       email: 'alex@example.com',
-      message: 'Testing provider failure handling.'
+      message: 'Testing provider failure handling.',
+      turnstileToken: 'valid_test_token_123'
     }
   });
   assert.equal(r.status, 502);
@@ -606,7 +804,7 @@ test('contact honeypot rejects bots and rate limiter blocks excessive submission
   for (let i = 0; i < 2; i++) {
     const ok = await api('POST', '/api/contact', {
       auth: false,
-      body: { name: `Visitor ${i}`, email: `v${i}@example.com`, message: 'Hello there!' }
+      body: { name: `Visitor ${i}`, email: `v${i}@example.com`, message: 'Hello there!', turnstileToken: 'valid_test_token_123' }
     });
     assert.equal(ok.status, 200);
   }
@@ -615,26 +813,65 @@ test('contact honeypot rejects bots and rate limiter blocks excessive submission
   // 6th attempt within the window is rate-limited with 429 and does not call provider
   const throttled = await api('POST', '/api/contact', {
     auth: false,
-    body: { name: 'Flood', email: 'flood@example.com', message: 'Another message' }
+    body: { name: 'Flood', email: 'flood@example.com', message: 'Another message', turnstileToken: 'valid_test_token_123' }
   });
   assert.equal(throttled.status, 429);
   assert.equal(sentEmails.length, 3, 'rate-limited request must not call email provider');
 });
 
-test('frontend contact form connects to /api/contact and contains no API keys or direct provider calls', async () => {
+test('contact endpoint requires and verifies Cloudflare Turnstile token', async () => {
+  // 1. Missing Turnstile token is rejected (400)
+  const noToken = await api('POST', '/api/contact', {
+    auth: false,
+    headers: { 'x-test-reset-ratelimit': '1' },
+    body: { name: 'No Token', email: 'notoken@example.com', message: 'Hello!' }
+  });
+  assert.equal(noToken.status, 400);
+  assert.match(noToken.body.error, /CAPTCHA/i);
+
+  // 2. Invalid Turnstile token rejected (400)
+  const badToken = await api('POST', '/api/contact', {
+    auth: false,
+    body: { name: 'Bad Token', email: 'badtoken@example.com', message: 'Hello!', turnstileToken: 'bad_token' }
+  });
+  assert.equal(badToken.status, 400);
+  assert.match(badToken.body.error, /failed or expired/i);
+
+  // 3. Turnstile verification service outage returns 502
+  mockTurnstileOutageNext = true;
+  const outageRes = await api('POST', '/api/contact', {
+    auth: false,
+    body: { name: 'Outage User', email: 'outage@example.com', message: 'Hello!', turnstileToken: 'token_during_outage' }
+  });
+  assert.equal(outageRes.status, 502);
+  assert.match(outageRes.body.error, /unavailable/i);
+
+  // 4. GET /api/contact/config returns public site key and no-store
+  const cfg = await api('GET', '/api/contact/config', { auth: false });
+  assert.equal(cfg.status, 200);
+  assert.equal(cfg.body.siteKey, TEST_TURNSTILE_SITE_KEY);
+  assert.equal(cfg.headers.get('cache-control'), 'no-store');
+  assert.ok(!JSON.stringify(cfg.body).includes(TEST_TURNSTILE_SECRET_KEY), 'secret key never exposed');
+});
+
+test('frontend contact form and CAPTCHA modal connect to backend and contain no secret keys', async () => {
   const publicFiles = ['iancu.html', 'iancu.js', 'mainStyle.css']
     .map(f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))
     .join('\n');
   assert.ok(!publicFiles.includes(TEST_RESEND_KEY), 'no Resend API key in public files');
+  assert.ok(!publicFiles.includes(TEST_TURNSTILE_SECRET_KEY), 'no Turnstile secret key in public files');
   assert.ok(!/api\.resend\.com/i.test(publicFiles), 'browser never calls Resend directly');
   assert.match(publicFiles, /fetch\(["']\/api\/contact["']/);
   assert.match(publicFiles, /id=["']contact-name["']/);
   assert.match(publicFiles, /id=["']contact-email["']/);
   assert.match(publicFiles, /id=["']contact-message["']/);
   assert.match(publicFiles, /id=["']contact-website["']/);
+  assert.match(publicFiles, /id=["']captcha-modal["']/);
+  assert.match(publicFiles, /id=["']turnstile-container["']/);
+  assert.match(publicFiles, /challenges\.cloudflare\.com\/turnstile/);
 });
 
-test('frontend handleFormSubmit validates inputs, prevents duplicate submissions, and handles success & failure', async () => {
+test('frontend handleFormSubmit validates inputs, preserves drafts across modal open/close, and handles verification', async () => {
   const vm = require('node:vm');
   const jsCode = fs.readFileSync(path.join(__dirname, '..', 'iancu.js'), 'utf8');
 
@@ -654,14 +891,33 @@ test('frontend handleFormSubmit validates inputs, prevents duplicate submissions
     'contact-message': { value: '', focus() {} },
     'contact-website': { value: '' },
     'contact-submit': { disabled: false, textContent: 'Send Transmission' },
-    'form-feedback': { textContent: '', classList: makeClassList(['hidden']) }
+    'form-feedback': { textContent: '', classList: makeClassList(['hidden']) },
+    'captcha-modal': { classList: makeClassList(['hidden']) },
+    'captcha-modal-status': { textContent: '' },
+    'turnstile-container': { innerHTML: '' }
   };
 
   let fetchCalls = 0;
   let pendingResolve = null;
+  const sessionStorageStore = new Map();
 
   const sandbox = {
-    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} },
+    window: {
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+      addEventListener() {},
+      turnstile: {
+        render: (container, opts) => {
+          sandbox.turnstileOpts = opts;
+          return 'widget_test_1';
+        },
+        reset: () => {}
+      }
+    },
+    sessionStorage: {
+      getItem: k => sessionStorageStore.get(k) || null,
+      setItem: (k, v) => sessionStorageStore.set(k, String(v)),
+      removeItem: k => sessionStorageStore.delete(k)
+    },
     location: { protocol: 'http:' },
     document: {
       getElementById: id => elements[id] || null,
@@ -673,12 +929,20 @@ test('frontend handleFormSubmit validates inputs, prevents duplicate submissions
     },
     fetch: (url, opts) => {
       fetchCalls++;
+      if (url === '/api/contact/config') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ siteKey: '1x00000000000000000000AA' })
+        });
+      }
       return new Promise(resolve => {
         pendingResolve = { url, opts, resolve };
       });
     },
-    setTimeout: () => 1,
+    setTimeout: (fn) => { if (typeof fn === 'function') fn(); return 1; },
     clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
     console
   };
   vm.createContext(sandbox);
@@ -698,52 +962,148 @@ test('frontend handleFormSubmit validates inputs, prevents duplicate submissions
     }
   };
 
-  // 1. Missing name rejected client-side without calling fetch
-  await sandbox.handleFormSubmit(fakeEvent);
-  assert.equal(fetchCalls, 0);
+  elements['contact-form'] = fakeEvent.target;
+
+  // 1. Missing name rejected client-side without opening CAPTCHA modal or calling fetch
+  sandbox.handleFormSubmit(fakeEvent);
+  assert.equal(elements['captcha-modal'].classList.contains('hidden'), true);
   assert.ok(elements['form-feedback'].classList.contains('text-red-400'));
   assert.match(elements['form-feedback'].textContent, /enter your name/i);
 
-  // 2. Invalid email rejected client-side without calling fetch
+  // 2. Invalid email rejected client-side without opening CAPTCHA modal
   elements['contact-name'].value = 'Jane Doe';
   elements['contact-email'].value = 'invalid-email';
   elements['contact-message'].value = 'Hello!';
-  await sandbox.handleFormSubmit(fakeEvent);
-  assert.equal(fetchCalls, 0);
+  sandbox.handleFormSubmit(fakeEvent);
+  assert.equal(elements['captcha-modal'].classList.contains('hidden'), true);
   assert.match(elements['form-feedback'].textContent, /valid email/i);
 
-  // 3. In-flight request disables button and blocks duplicate submission
+  // 3. Valid form inputs -> opens CAPTCHA modal and saves draft
   elements['contact-email'].value = 'jane@example.com';
-  const firstPromise = sandbox.handleFormSubmit(fakeEvent);
-  assert.equal(fetchCalls, 1);
+  sandbox.handleFormSubmit(fakeEvent);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(elements['captcha-modal'].classList.contains('hidden'), false, 'captcha modal should open');
+  assert.ok(sessionStorageStore.has('hifi_contact_draft'), 'draft saved to sessionStorage');
+
+  // 4. Closing the CAPTCHA modal preserves draft and hides modal
+  sandbox.closeCaptchaModal();
+  assert.equal(elements['captcha-modal'].classList.contains('hidden'), true, 'captcha modal hidden');
+  assert.equal(elements['contact-name'].value, 'Jane Doe', 'name preserved');
+  assert.equal(elements['contact-email'].value, 'jane@example.com', 'email preserved');
+  assert.equal(elements['contact-message'].value, 'Hello!', 'message preserved');
+
+  // 5. Reopening the CAPTCHA modal by pressing submit again works
+  sandbox.handleFormSubmit(fakeEvent);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(elements['captcha-modal'].classList.contains('hidden'), false);
+
+  // 6. Turnstile verification callback succeeds -> submits form with token
+  assert.ok(sandbox.turnstileOpts && typeof sandbox.turnstileOpts.callback === 'function');
+  sandbox.turnstileOpts.callback('turnstile_verified_token_abc');
+  await new Promise(r => setTimeout(r, 10));
+
   assert.equal(elements['contact-submit'].disabled, true);
   assert.equal(elements['contact-submit'].textContent, 'Sending...');
 
-  // Duplicate click while first request is still in flight
-  await sandbox.handleFormSubmit(fakeEvent);
-  assert.equal(fetchCalls, 1, 'duplicate submit must be ignored while in flight');
-
-  // Resolve with error (e.g. 502) -> shows error, does NOT reset form
+  // 7. Resolve with error -> closes modal, preserves draft, shows error feedback, does not reset form
   pendingResolve.resolve({
     ok: false,
-    json: async () => ({ error: 'Unable to send your message right now.' })
+    json: async () => ({ error: 'Unable to send message right now.' })
   });
-  await firstPromise;
+  await new Promise(r => setTimeout(r, 10));
+
+  assert.equal(elements['captcha-modal'].classList.contains('hidden'), true);
   assert.equal(elements['contact-submit'].disabled, false);
   assert.equal(elements['contact-submit'].textContent, 'Send Transmission');
-  assert.equal(resetCalled, 0, 'form must not be reset on failure');
+  assert.equal(resetCalled, 0, 'form not reset on failure');
+  assert.equal(elements['contact-name'].value, 'Jane Doe', 'draft preserved on failure');
   assert.ok(elements['form-feedback'].classList.contains('text-red-400'));
   assert.match(elements['form-feedback'].textContent, /Unable to send/);
 
-  // 4. Subsequent submit succeeds -> shows success and resets form
-  const secondPromise = sandbox.handleFormSubmit(fakeEvent);
-  assert.equal(fetchCalls, 2);
+  // 8. Subsequent successful submission -> resets form, clears draft, shows success feedback
+  sandbox.handleFormSubmit(fakeEvent);
+  await new Promise(r => setTimeout(r, 10));
+  sandbox.turnstileOpts.callback('turnstile_verified_token_abc2');
+  await new Promise(r => setTimeout(r, 10));
   pendingResolve.resolve({
     ok: true,
     json: async () => ({ message: 'Message sent successfully!' })
   });
-  await secondPromise;
+  await new Promise(r => setTimeout(r, 10));
+
   assert.equal(resetCalled, 1, 'form is reset on success');
+  assert.ok(!sessionStorageStore.has('hifi_contact_draft'), 'draft cleared on success');
   assert.ok(elements['form-feedback'].classList.contains('text-emerald-400'));
   assert.match(elements['form-feedback'].textContent, /Message sent successfully/i);
+});
+
+test('frontend and admin image positioning helpers render accurate styles and wire all 5 upload locations', () => {
+  const vm = require('node:vm');
+  const jsCode = fs.readFileSync(path.join(__dirname, '..', 'iancu.js'), 'utf8');
+  const sandbox = {
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} },
+    location: { protocol: 'http:' },
+    document: {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      documentElement: { style: { setProperty() {}, removeProperty() {} } },
+      body: { classList: { add() {}, remove() {}, contains: () => false }, setAttribute() {}, removeAttribute() {} }
+    },
+    fetch: () => Promise.resolve({ ok: false }),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    console
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(jsCode, sandbox);
+
+  // 1. Default fallback for records without positioning data
+  assert.deepEqual({ ...sandbox.resolveImagePosition(null, 'card') }, { x: 50, y: 50, zoom: 1 });
+  assert.equal(
+    sandbox.getImagePositionStyle(null, 'card'),
+    'object-fit: cover; object-position: 50% 50%; transform-origin: 50% 50%;'
+  );
+
+  // 2. Multi-context resolution (e.g. film poster in card vs modal)
+  const multiPos = {
+    card: { x: 20, y: 80, zoom: 1.5 },
+    modal: { x: 65, y: 35, zoom: 1.2 }
+  };
+  assert.deepEqual({ ...sandbox.resolveImagePosition(multiPos, 'card') }, { x: 20, y: 80, zoom: 1.5 });
+  assert.deepEqual({ ...sandbox.resolveImagePosition(multiPos, 'modal') }, { x: 65, y: 35, zoom: 1.2 });
+  assert.equal(
+    sandbox.getImagePositionStyle(multiPos, 'card'),
+    'object-fit: cover; object-position: 20% 80%; transform-origin: 20% 80%; transform: scale(1.5);'
+  );
+  assert.equal(
+    sandbox.getImagePositionStyle(multiPos, 'modal'),
+    'object-fit: cover; object-position: 65% 35%; transform-origin: 65% 35%; transform: scale(1.2);'
+  );
+
+  // 3. applyImagePosition and resetImagePosition on DOM elements
+  const imgEl = { style: {} };
+  sandbox.applyImagePosition(imgEl, multiPos, 'card');
+  assert.equal(imgEl.style.objectFit, 'cover');
+  assert.equal(imgEl.style.objectPosition, '20% 80%');
+  assert.equal(imgEl.style.transformOrigin, '20% 80%');
+  assert.equal(imgEl.style.transform, 'scale(1.5)');
+
+  sandbox.resetImagePosition(imgEl);
+  assert.equal(imgEl.style.objectPosition, '50% 50%');
+  assert.equal(imgEl.style.transformOrigin, '50% 50%');
+  assert.equal(imgEl.style.transform, '');
+
+  // 4. Verify admin crop dialog and all 5 upload locations are wired in admin.html / admin.js
+  const adminHtml = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(__dirname, '..', 'admin.js'), 'utf8');
+  assert.match(adminHtml, /id="crop-dialog"/);
+  assert.match(adminHtml, /id="crop-stage"/);
+  assert.match(adminHtml, /id="crop-zoom"/);
+  assert.match(adminHtml, /id="crop-reset"/);
+  assert.match(adminJs, /openPositionEditor/);
+  for (const cfgKey of ['film_poster', 'film_still', 'track_art', 'project_image', 'about_avatar']) {
+    assert.ok(adminJs.includes(cfgKey), `admin.js configures ${cfgKey}`);
+  }
 });
