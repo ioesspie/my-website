@@ -617,20 +617,29 @@ test('multiple project links: creation with >2 links, edit/reorder/remove, backw
 });
 
 test('importDefaults runs idempotently and populates project links without duplicating', async () => {
-  const importDefaults = require('./importDefaults');
-  // First run
-  assert.doesNotThrow(() => importDefaults());
-  // Second run to verify idempotency
-  assert.doesNotThrow(() => importDefaults());
+  const origDbPath = process.env.DB_PATH;
+  try {
+    process.env.DB_PATH = ENV.DB_PATH;
+    const importDefaults = require('./importDefaults');
+    // First run
+    assert.doesNotThrow(() => importDefaults());
+    // Second run to verify idempotency
+    assert.doesNotThrow(() => importDefaults());
 
-  // Verify that all default projects in database have their links intact
-  const pubProjects = (await api('GET', '/api/projects', { auth: false })).body;
-  const streetChess = pubProjects.find(p => p.title.toLowerCase().includes('street chess'));
-  if (streetChess) {
+    // Verify that all default projects in database have their links intact
+    const pubProjects = (await api('GET', '/api/projects', { auth: false })).body;
+    const streetChess = pubProjects.find(p => p.title.toLowerCase().includes('street chess'));
+    assert.ok(streetChess, 'Street Chess was imported');
     assert.ok(streetChess.links && streetChess.links.length >= 2, 'Street Chess has at least 2 links');
-    const docLink = streetChess.links.find(l => l.title === 'Documentation');
+    const docLink = streetChess.links.find(l => l.title === 'Project Documentation' || l.title === 'Documentation');
     assert.ok(docLink, 'Street Chess has Documentation link');
     assert.ok(docLink.url.includes('docs.google.com'), 'Documentation URL is intact');
+  } finally {
+    if (origDbPath !== undefined) {
+      process.env.DB_PATH = origDbPath;
+    } else {
+      delete process.env.DB_PATH;
+    }
   }
 });
 

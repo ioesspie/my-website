@@ -49,7 +49,22 @@ function importDefaults() {
       for (const p of items) {
         const existing = checkStmt.get(p.title);
         if (existing) {
-          console.log(`  [SKIP] Project "${p.title}" already exists (id: ${existing.id})`);
+          if (Array.isArray(p.links)) {
+            db.prepare('DELETE FROM project_links WHERE project_id = ?').run(existing.id);
+            const linkStmt = db.prepare(`
+              INSERT INTO project_links (project_id, title, url, sort_order)
+              VALUES (?, ?, ?, ?)
+            `);
+            p.links.forEach((link, idx) => {
+              if (link && link.title && link.url) {
+                linkStmt.run(existing.id, link.title, link.url, link.sort_order ?? idx);
+              }
+            });
+            db.prepare('UPDATE projects SET source_url = NULL, live_url = NULL WHERE id = ?').run(existing.id);
+            console.log(`  [SYNC LINKS] Updated links for "${p.title}" (id: ${existing.id})`);
+          } else {
+            console.log(`  [SKIP] Project "${p.title}" already exists (id: ${existing.id})`);
+          }
           projectsSkipped++;
         } else {
           const res = insertStmt.run(

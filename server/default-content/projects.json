@@ -3,14 +3,12 @@
     "title": "Solomonaris 3D Game",
     "description": "A 3D adventure game created in 72 hours for Vianu Game Jam 2023. My role in the team was defined by level design, narrative design, and voice acting, while also having a great opportunity to learn development and coding in collaboration with my friend Tudypie.\n\nWe utilized specialized collaboration platforms to divide tasks and centralize all development work. For atmospheric sound design and audio processing, we used Audacity.",
     "tech_stack": "Unity, C#, Audacity",
-    "source_url": null,
-    "live_url": "https://tudypie.itch.io/solomonaris",
     "image_path": "/images/solomonaris.png",
     "status": "published",
     "sort_order": 1,
     "links": [
       {
-        "title": "itch.io Page",
+        "title": "itch.io Demo",
         "url": "https://tudypie.itch.io/solomonaris"
       }
     ]
@@ -19,14 +17,12 @@
     "title": "Flappy Crow",
     "description": "A 2D game developed as part of the Professional Certificate in Informatics using C# and Unity. The project served as my first practical experience with object-oriented programming (OOP), strengthening my understanding of clean code organization and game development fundamentals.\n\nBuilt and tested functional versions for both Windows and Android. During development, I experimented with object instantiation and memory efficiency, replacing a naive system that repeatedly created and destroyed pipe objects with an optimized object-pooling approach that reused and repositioned existing objects at randomized heights once they moved off-screen.",
     "tech_stack": "C#, Unity, Android, OOP",
-    "source_url": null,
-    "live_url": "https://ioesspie.itch.io/flappy-crow",
     "image_path": "/images/flappy-crow.png",
     "status": "published",
     "sort_order": 2,
     "links": [
       {
-        "title": "itch.io Page",
+        "title": "itch.io Demo",
         "url": "https://ioesspie.itch.io/flappy-crow"
       }
     ]
@@ -35,14 +31,12 @@
     "title": "Street Chess",
     "description": "A multiplayer chess game developed over several weeks as my final project for the Professional Certificate in Informatics during my final year of high school.\n\nBuilt the game using C# and Unity, implementing networked multiplayer communication through Remote Procedure Calls (RPCs) to exchange move data and clock state between clients. The project provided hands-on experience with the complexities of networked multiplayer architecture, specifically peer-to-peer state synchronization and clock consistency.",
     "tech_stack": "C#, Unity, Multiplayer RPCs",
-    "source_url": "https://docs.google.com/document/d/19SMpAelQaBFGh393uo0nNRp97HSeE-Za/edit",
-    "live_url": "https://ioesspie.itch.io/streetchessdemo",
     "image_path": "/images/street-chess.jpg",
     "status": "published",
     "sort_order": 3,
     "links": [
       {
-        "title": "Documentation",
+        "title": "Project Documentation",
         "url": "https://docs.google.com/document/d/19SMpAelQaBFGh393uo0nNRp97HSeE-Za/edit"
       },
       {
@@ -55,14 +49,12 @@
     "title": "CS IV — First-Person Shooter Prototype",
     "description": "A first-person shooter prototype inspired by Counter-Strike: Global Offensive, developed as part of the annual Project-Based Learning (PBL) programme at ICHB in Romania, focusing on Informatics.\n\nDeveloped in C# and Unity to explore core game mechanics, 3D character controllers, and camera perspective. Implemented physics raycasting for accurate object detection and player interaction, including weapon pickups and dynamic environmental collisions.",
     "tech_stack": "C#, Unity, Raycasting",
-    "source_url": null,
-    "live_url": "https://www.youtube.com/watch?v=f9wMurbB1DE",
     "image_path": "/images/fps-prototype.jpg",
     "status": "published",
     "sort_order": 4,
     "links": [
       {
-        "title": "YouTube Demo",
+        "title": "YouTube Video",
         "url": "https://www.youtube.com/watch?v=f9wMurbB1DE"
       }
     ]
@@ -71,15 +63,25 @@
     "title": "Titanuino — Autonomous Vacuum Robot",
     "description": "An Arduino-based autonomous robot designed and built as part of a collaborative multi-high-school robotics competition team.\n\nIntegrated multiple electronic and electromechanical components using an Arduino microcontroller, including DC drive motors, steering servo motors, and ultrasonic distance sensors for real-time obstacle avoidance. Contributed to physical assembly, hardware integration, embedded C/C++ programming, and resolving the practical differences between analog sensor readings and digital motor control signals.",
     "tech_stack": "Arduino, C/C++, Robotics, Sensors",
-    "source_url": null,
-    "live_url": "https://youtu.be/Gtw45EKHMHo",
     "image_path": "/images/titanuino.jpg",
     "status": "published",
     "sort_order": 5,
     "links": [
       {
-        "title": "YouTube Demo",
+        "title": "Robot Demonstration",
         "url": "https://youtu.be/Gtw45EKHMHo"
+      },
+      {
+        "title": "Code Explanation",
+        "url": "https://youtu.be/GB8LviK599A"
+      },
+      {
+        "title": "Hardware Overview",
+        "url": "https://youtu.be/3IpDw-jBN0Y"
+      },
+      {
+        "title": "Project Presentation",
+        "url": "https://youtu.be/xEyUs3MPstU"
       }
     ]
   },
@@ -87,19 +89,17 @@
     "title": "SavAct Acting Club",
     "description": "Co-founded SavAct at Saint Sava High School, a creative acting initiative that remains active to this day. Serving as Club President, I coordinated administrative, logistical, and organizational operations while performing on stage as an actor.\n\nKey contributions and responsibilities:\n• Club Foundation & Administration: Spearheaded official school documentation and approvals, established the club's brand identity, and secured event hall venues.\n• Recruitment & Logistics: Organized auditions, recruited student talent, engaged a professional acting trainer, and coordinated rehearsal schedules.\n• Team Leadership: Delegated responsibilities, established milestones, and fostered collaborative execution across productions.\n• Productions & Legacy: Acted in annual stage productions (with the debut play earning a popularity award). Successfully orchestrated leadership succession to ensure the club's enduring continuity.",
     "tech_stack": "Leadership, Organization, Theatre Production",
-    "source_url": "https://www.instagram.com/Trupa_SavAct/",
-    "live_url": "https://youtu.be/sAJ8hUSupgs",
     "image_path": "/images/savact.jpg",
     "status": "published",
     "sort_order": 6,
     "links": [
       {
-        "title": "Instagram Page",
-        "url": "https://www.instagram.com/Trupa_SavAct/"
+        "title": "Theatrical Production (YouTube)",
+        "url": "https://youtu.be/sAJ8hUSupgs"
       },
       {
-        "title": "YouTube Demo",
-        "url": "https://youtu.be/sAJ8hUSupgs"
+        "title": "Instagram Page",
+        "url": "https://www.instagram.com/Trupa_SavAct/"
       }
     ]
   }
