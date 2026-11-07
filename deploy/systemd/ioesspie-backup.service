@@ -1,0 +1,51 @@
+# Installed to: /etc/systemd/system/ioesspie-backup.service   (copying it there is a MANUAL step on Oracle;
+# this file in Git does nothing until you install it - see docs/BACKUP_GUIDE.md section 3)
+#
+# Creates ONE backup set (SQLite snapshot + uploads archive + manifest + checksums) and validates it.
+# It does not stop, restart or even talk to ioesspie.service: the website stays online.
+
+[Unit]
+Description=ioesspie portfolio backup (SQLite snapshot + uploads archive)
+Documentation=file:///var/www/ioesspie/app/docs/BACKUP_GUIDE.md
+After=local-fs.target
+# Deliberately NOT tied to ioesspie.service: a backup must also work if the website is down.
+
+[Service]
+Type=oneshot
+User=ioesspie
+Group=ioesspie
+WorkingDirectory=/var/www/ioesspie/app
+
+# Defaults; the env files below override them, so the real production configuration always wins.
+Environment=DB_PATH=/var/lib/ioesspie/portfolio.db
+Environment=UPLOADS_DIR=/var/lib/ioesspie/uploads
+Environment=BACKUP_DIR=/var/backups/ioesspie
+EnvironmentFile=-/etc/ioesspie/portfolio.env
+EnvironmentFile=-/etc/ioesspie/backup.env
+
+# Check the node path with `command -v node` and `systemctl cat ioesspie.service`; use the same one.
+ExecStart=/usr/bin/node /var/www/ioesspie/app/scripts/backup/backup.js create
+SyslogIdentifier=ioesspie-backup
+TimeoutStartSec=1h
+
+# Be gentle on the small VM
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=50%
+MemoryHigh=384M
+MemoryMax=512M
+
+# Minimum privileges. The database directory must be writable because SQLite needs the -shm file
+# even for read-only access to a WAL database; the uploads directory is read-only for this job.
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/ioesspie /var/lib/ioesspie
+ReadOnlyPaths=/var/lib/ioesspie/uploads
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

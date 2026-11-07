@@ -1,0 +1,17 @@
+# Installed to: /etc/systemd/system/ioesspie-backup.timer   (MANUAL step on Oracle)
+
+[Unit]
+Description=Daily ioesspie portfolio backup
+
+[Timer]
+# 03:00 in the SERVER's timezone (check it with `timedatectl`). To pin a specific zone instead, use e.g.
+#   OnCalendar=*-*-* 03:00:00 Europe/Bucharest
+OnCalendar=*-*-* 03:00:00
+# If the server was off at 03:00, run the missed backup shortly after it boots.
+Persistent=true
+RandomizedDelaySec=300
+AccuracySec=1min
+Unit=ioesspie-backup.service
+
+[Install]
+WantedBy=timers.target

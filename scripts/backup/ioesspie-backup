@@ -1,0 +1,14 @@
+#!/bin/sh
+# Convenience wrapper for administrators. Reads DB_PATH / UPLOADS_DIR / BACKUP_* from the production env files
+# (nothing else from them is read or printed) and runs the backup tool.
+#
+#   sudo -u ioesspie /var/www/ioesspie/app/scripts/backup/ioesspie-backup status
+#   sudo -u ioesspie /var/www/ioesspie/app/scripts/backup/ioesspie-backup restore extract <id> --dest DIR
+set -eu
+HERE="$(cd "$(dirname "$0")" && pwd)"
+NODE="${NODE:-node}"
+if [ "${1:-}" = "restore" ]; then
+  shift
+  exec "$NODE" "$HERE/restore.js" --env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"
+fi
+exec "$NODE" "$HERE/backup.js" --env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"
