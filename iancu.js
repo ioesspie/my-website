@@ -121,6 +121,7 @@
       loadSettings();
       setupDragAndDrop();
       updateVolumeUI();
+      setupVolumeSliderTouch();
       setupContactDraft();
       setupPanelZoomAndDocking();
       setupBubbleHeightSync();
@@ -307,15 +308,36 @@
 
         const shortDesc = getCardDescription(project);
 
+        const linksList = (Array.isArray(project.links) && project.links.length)
+          ? project.links.filter(l => l && l.url)
+          : [
+              ...(project.source_url ? [{ title: 'Source Code', url: project.source_url }] : []),
+              ...(project.live_url ? [{ title: 'Live Demo', url: project.live_url }] : [])
+            ];
+
+        const linksHTML = linksList.length
+          ? `<div class="project-card-links flex flex-wrap items-center gap-1.5 text-xs max-w-[70%]" onclick="event.stopPropagation()">
+              ${linksList.map(l => {
+                const iconClass = (l && l.icon) ? l.icon : getProjectLinkIcon(l.title, l.url);
+                return `<a href="${escapeHTML(l.url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900/80 hover:bg-amber-500/20 text-amber-300/90 hover:text-amber-300 text-[10px] font-mono border border-zinc-700/60 hover:border-amber-500/40 transition-colors" title="${escapeHTML(l.title || 'Link')}">
+                  <i class="${escapeHTML(iconClass)} text-[10px] text-amber-500/80" aria-hidden="true"></i>
+                  <span class="truncate max-w-[120px]">${escapeHTML(l.title || 'Link')}</span>
+                </a>`;
+              }).join('')}
+            </div>`
+          : '';
+
         const techTagHTML = project.tech_stack
           ? `<span class="text-[9.5px] sm:text-[10px] font-mono bg-amber-500/10 text-amber-300/80 px-2 py-0.5 rounded border border-amber-500/20 flex-shrink-0 tracking-wide">${escapeHTML(project.tech_stack)}</span>`
           : '';
 
         const imageHTML = project.image_path
-          ? `<div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl border border-zinc-700/80 flex-shrink-0 overflow-hidden shadow-md bg-zinc-900 self-start">
+          ? `<div class="project-card-thumb w-20 h-20 sm:w-24 sm:h-24 rounded-xl border border-zinc-700/80 flex-shrink-0 overflow-hidden shadow-md bg-zinc-900 self-start">
               <img src="${escapeHTML(project.image_path)}" alt="${escapeHTML(project.title)}" class="w-full h-full object-cover" style="${getImagePositionStyle(project.image_position, 'card')}">
             </div>`
-          : '';
+          : `<div class="project-card-thumb w-20 h-20 sm:w-24 sm:h-24 rounded-xl border border-zinc-700/80 flex-shrink-0 overflow-hidden shadow-md bg-zinc-900 flex items-center justify-center self-start text-amber-500/50">
+              <i class="fa-solid fa-diagram-project text-2xl" aria-hidden="true"></i>
+            </div>`;
 
         card.innerHTML = `
           ${imageHTML}
@@ -328,7 +350,7 @@
               ${shortDesc ? `<p class="project-card-desc text-zinc-300/85 text-xs sm:text-sm mt-2 leading-relaxed line-clamp-2 sm:line-clamp-3">${escapeHTML(shortDesc)}</p>` : ''}
             </div>
             <div class="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-zinc-700/30">
-              <span class="text-[10px] font-mono text-zinc-500">Click to expand</span>
+              ${linksHTML || '<span class="text-[10px] font-mono text-zinc-500">Click to expand</span>'}
               <span class="text-[10px] font-mono text-amber-400/60 group-hover:text-amber-300 group-hover:translate-x-0.5 transition-all flex items-center gap-1 flex-shrink-0 ml-auto">
                 <span>View Details</span>
                 <i class="fa-solid fa-arrow-right text-[8px]"></i>
@@ -340,10 +362,10 @@
         const img = card.querySelector('img');
         if (img) {
           img.onerror = () => {
-            if (img.parentElement && img.parentElement !== card) {
-              img.parentElement.remove();
-            } else {
-              img.remove();
+            const wrap = img.parentElement;
+            if (wrap) {
+              wrap.innerHTML = '<i class="fa-solid fa-diagram-project text-2xl text-amber-500/50" aria-hidden="true"></i>';
+              wrap.classList.add('flex', 'items-center', 'justify-center');
             }
           };
         }
@@ -691,6 +713,82 @@
         audioElement.volume = isMuted ? 0 : soundtrackVolume;
       }
       updateVolumeUI();
+    }
+
+    function setupVolumeSliderTouch() {
+      const container = document.getElementById('volume-fader-container');
+      const slider = document.getElementById('volume-slider');
+      if (!container || !slider) return;
+
+      let isDragging = false;
+
+      function calculateVolumeFromY(clientY) {
+        const rect = container.getBoundingClientRect();
+        const paddingTop = 5;
+        const paddingBottom = 5;
+        const trackHeight = Math.max(1, rect.height - (paddingTop + paddingBottom));
+        const relativeY = clientY - rect.top - paddingTop;
+        const ratio = 1 - (relativeY / trackHeight);
+        const clampedRatio = Math.max(0, Math.min(1, ratio));
+        return Math.round(clampedRatio * 100) / 100;
+      }
+
+      function handleDragMove(clientY) {
+        const vol = calculateVolumeFromY(clientY);
+        handleVolumeInput(vol);
+      }
+
+      // Touch events for mobile phones (iOS Safari & Android Chrome)
+      container.addEventListener('touchstart', (e) => {
+        if (!e.touches || !e.touches[0]) return;
+        isDragging = true;
+        e.preventDefault();
+        handleDragMove(e.touches[0].clientY);
+      }, { passive: false });
+
+      window.addEventListener('touchmove', (e) => {
+        if (!isDragging || !e.touches || !e.touches[0]) return;
+        e.preventDefault();
+        handleDragMove(e.touches[0].clientY);
+      }, { passive: false });
+
+      window.addEventListener('touchend', () => {
+        isDragging = false;
+      }, { passive: true });
+
+      window.addEventListener('touchcancel', () => {
+        isDragging = false;
+      }, { passive: true });
+
+      // Pointer events for modern touch, pen and mouse devices
+      container.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || e.pointerType === 'pen' || (e.pointerType === 'mouse' && e.button === 0)) {
+          isDragging = true;
+          try {
+            container.setPointerCapture(e.pointerId);
+          } catch (err) {}
+          handleDragMove(e.clientY);
+        }
+      });
+
+      container.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        handleDragMove(e.clientY);
+      });
+
+      const stopPointer = (e) => {
+        if (isDragging) {
+          isDragging = false;
+          try {
+            if (container.hasPointerCapture(e.pointerId)) {
+              container.releasePointerCapture(e.pointerId);
+            }
+          } catch (err) {}
+        }
+      };
+
+      container.addEventListener('pointerup', stopPointer);
+      container.addEventListener('pointercancel', stopPointer);
     }
 
     function toggleMute() {
@@ -1228,6 +1326,12 @@
             }
           );
           modalCard._flipAnim = openAnim;
+          openAnim.onfinish = () => {
+            if (modalCard._flipAnim === openAnim) modalCard._flipAnim = null;
+          };
+          openAnim.oncancel = () => {
+            if (modalCard._flipAnim === openAnim) modalCard._flipAnim = null;
+          };
 
           if (typeof modalEl.animate === "function") {
             const backdropAnim = modalEl.animate(
@@ -1242,6 +1346,12 @@
               }
             );
             modalEl._backdropAnim = backdropAnim;
+            backdropAnim.onfinish = () => {
+              if (modalEl._backdropAnim === backdropAnim) modalEl._backdropAnim = null;
+            };
+            backdropAnim.oncancel = () => {
+              if (modalEl._backdropAnim === backdropAnim) modalEl._backdropAnim = null;
+            };
           }
         }
       }
@@ -1373,16 +1483,27 @@
       closeAnim.oncancel = finishClose;
     }
 
-    function getProjectLinkIcon(title, url) {
+    function getProjectLinkIcon(title, url, explicitIcon) {
+      if (explicitIcon && typeof explicitIcon === 'string' && explicitIcon.trim()) {
+        return explicitIcon.trim();
+      }
       const t = (title || '').toLowerCase();
       const u = (url || '').toLowerCase();
       if (t.includes('github') || u.includes('github.com')) return 'fa-brands fa-github';
+      if (t.includes('gitlab') || u.includes('gitlab.com')) return 'fa-brands fa-gitlab';
+      if (t.includes('bitbucket') || u.includes('bitbucket.org')) return 'fa-brands fa-bitbucket';
       if (t.includes('itch.io') || t.includes('itch') || u.includes('itch.io')) return 'fa-brands fa-itch-io';
       if (t.includes('youtube') || u.includes('youtube.com') || u.includes('youtu.be')) return 'fa-brands fa-youtube';
       if (t.includes('instagram') || u.includes('instagram.com')) return 'fa-brands fa-instagram';
-      if (t.includes('doc') || u.includes('docs.google.com')) return 'fa-solid fa-file-lines';
-      if (t.includes('code') || t.includes('repo') || t.includes('source')) return 'fa-solid fa-code';
+      if (t.includes('steam') || u.includes('steampowered.com') || u.includes('steamcommunity.com')) return 'fa-brands fa-steam';
+      if (t.includes('twitter') || t.includes('x.com') || u.includes('twitter.com') || u.includes('x.com')) return 'fa-brands fa-x-twitter';
+      if (t.includes('linkedin') || u.includes('linkedin.com')) return 'fa-brands fa-linkedin';
+      if (t.includes('doc') || u.includes('docs.google.com') || t.includes('pdf') || t.includes('paper')) return 'fa-solid fa-file-lines';
+      if (t.includes('code') || t.includes('repo') || t.includes('source') || t.includes('git')) return 'fa-solid fa-code';
       if (t.includes('demo') || t.includes('play') || t.includes('game') || t.includes('live') || t.includes('app')) return 'fa-solid fa-play';
+      if (t.includes('download') || t.includes('release')) return 'fa-solid fa-download';
+      if (t.includes('store') || t.includes('shop') || t.includes('buy')) return 'fa-solid fa-bag-shopping';
+      if (t.includes('audio') || t.includes('music') || t.includes('sound') || u.includes('soundcloud.com') || u.includes('spotify.com')) return 'fa-solid fa-music';
       return 'fa-solid fa-arrow-up-right-from-square';
     }
 
@@ -1492,21 +1613,24 @@
           a.setAttribute("role", "link");
           a.setAttribute("aria-label", `${link.title || "External Link"} (opens in a new tab)`);
 
+          const iconClass = (link && link.icon) ? link.icon : getProjectLinkIcon(link.title, link.url);
           const icon = document.createElement("i");
-          icon.className = `${getProjectLinkIcon(link.title, link.url)} text-[11px] text-amber-500/70 group-hover:text-amber-300 transition-colors flex-shrink-0`;
+          icon.className = `${iconClass} text-[11px] text-amber-500/70 group-hover:text-amber-300 transition-colors flex-shrink-0`;
           icon.setAttribute("aria-hidden", "true");
 
           const textSpan = document.createElement("span");
           textSpan.className = "truncate";
           textSpan.innerText = link.title || "Link";
 
-          const extIcon = document.createElement("i");
-          extIcon.className = "fa-solid fa-arrow-up-right-from-square text-[9px] opacity-40 group-hover:opacity-100 transition-opacity ml-auto flex-shrink-0";
-          extIcon.setAttribute("aria-hidden", "true");
-
           a.appendChild(icon);
           a.appendChild(textSpan);
-          a.appendChild(extIcon);
+
+          if (!iconClass.includes('arrow-up-right-from-square')) {
+            const extIcon = document.createElement("i");
+            extIcon.className = "fa-solid fa-arrow-up-right-from-square text-[9px] opacity-40 group-hover:opacity-100 transition-opacity ml-auto flex-shrink-0";
+            extIcon.setAttribute("aria-hidden", "true");
+            a.appendChild(extIcon);
+          }
           linksContainer.appendChild(a);
         });
       }
@@ -1565,6 +1689,12 @@
             }
           );
           modalCard._flipAnim = openAnim;
+          openAnim.onfinish = () => {
+            if (modalCard._flipAnim === openAnim) modalCard._flipAnim = null;
+          };
+          openAnim.oncancel = () => {
+            if (modalCard._flipAnim === openAnim) modalCard._flipAnim = null;
+          };
 
           if (typeof modalEl.animate === "function") {
             const backdropAnim = modalEl.animate(
@@ -1579,6 +1709,12 @@
               }
             );
             modalEl._backdropAnim = backdropAnim;
+            backdropAnim.onfinish = () => {
+              if (modalEl._backdropAnim === backdropAnim) modalEl._backdropAnim = null;
+            };
+            backdropAnim.oncancel = () => {
+              if (modalEl._backdropAnim === backdropAnim) modalEl._backdropAnim = null;
+            };
           }
         }
       }
@@ -2049,8 +2185,8 @@
         if (!skipAnimation && !prefersReducedMotion() && typeof backdrop.animate === "function") {
           const anim = backdrop.animate(
             [
-              { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" },
-              { opacity: 1, backdropFilter: "blur(10px)", webkitBackdropFilter: "blur(10px)" }
+              { opacity: 0 },
+              { opacity: 1 }
             ],
             { duration: BACKDROP_DURATION_MS, easing: PANEL_EASING }
           );
@@ -2071,8 +2207,8 @@
           backdrop.classList.add("is-closing");
           const anim = backdrop.animate(
             [
-              { opacity: 1, backdropFilter: "blur(10px)", webkitBackdropFilter: "blur(10px)" },
-              { opacity: 0, backdropFilter: "blur(0px)", webkitBackdropFilter: "blur(0px)" }
+              { opacity: 1 },
+              { opacity: 0 }
             ],
             { duration: BACKDROP_DURATION_MS, easing: PANEL_EASING }
           );
@@ -2419,4 +2555,7 @@
       window.closeProjectModal = closeProjectModal;
       window.getCardDescription = getCardDescription;
       window.getProjectLinkIcon = getProjectLinkIcon;
+      window.setupVolumeSliderTouch = setupVolumeSliderTouch;
+      window.handleVolumeInput = handleVolumeInput;
+      window.renderProjects = renderProjects;
     }

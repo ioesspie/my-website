@@ -34,7 +34,7 @@
   <!-- Header Branding -->
   <header class="text-center my-4 max-w-4xl w-full">
     <h1 class="font-retro text-3xl md:text-5xl font-bold tracking-widest gold-text drop-shadow-md">
-      <i class="fa-solid font-normal fa-record-vinyl mr-3 text-amber-500"></i>IANCU'S HI-FI PORTFOLIO
+      <i class="fa-solid fa-record-vinyl mr-3 text-amber-500"></i>IANCU'S HI-FI PORTFOLIO
     </h1>
     <p class="text-amber-200/70 text-sm md:text-base mt-1 font-light tracking-wide">
       Drag a vinyl onto the turntable or tap an album below to spin the tracks & explore!
@@ -98,7 +98,7 @@
               <div class="w-[94%] h-[94%] rounded-full bg-zinc-900 flex items-center justify-center border border-zinc-800">
                 
                 <!-- Platter Vinyl Object (Animated on play) -->
-                <div id="platter-vinyl" class="w-full h-full rounded-full vinyl-grooves relative flex items-center justify-center transition-all duration-300 opacity-90 scale-95 shadow-2xl">
+                <div id="platter-vinyl" class="w-full h-full rounded-full vinyl-grooves relative flex items-center justify-center transition-[transform,opacity] duration-300 opacity-90 scale-95 shadow-2xl">
                   <!-- Sheen overlay -->
                   <div class="absolute inset-0 rounded-full vinyl-sheen pointer-events-none"></div>
                   <!-- Label -->
@@ -154,8 +154,8 @@
               </div>
 
               <!-- Vertical Fader Track & Thumb -->
-              <div class="relative w-6 h-[180px] flex items-center justify-center">
-                <div class="absolute w-1 h-[170px] bg-zinc-950 rounded-full border border-zinc-800 shadow-inner pointer-events-none"></div>
+              <div id="volume-fader-container" class="relative w-8 h-[180px] flex items-center justify-center touch-none select-none">
+                <div id="volume-fader-track" class="absolute w-1 h-[170px] bg-zinc-950 rounded-full border border-zinc-800 shadow-inner pointer-events-none"></div>
                 <input 
                   id="volume-slider" 
                   type="range" 
@@ -314,7 +314,7 @@
         <!-- DYNAMIC CONTENT CONTAINERS -->
 
         <!-- 1. ABOUT ME PAGE -->
-        <div id="page-about" class="page-content space-y-5">
+        <div id="page-about" class="page-content space-y-5 overflow-y-auto pr-1">
           <div class="flex flex-col md:flex-row items-center gap-5">
             <div id="about-avatar-wrap" class="w-24 h-24 rounded-2xl bg-gradient-to-tr from-amber-600 to-amber-300 p-1 shadow-xl flex-shrink-0">
               <div class="w-full h-full rounded-xl overflow-hidden">
@@ -579,7 +579,7 @@
 
   <!-- FILM REVIEW MODAL DETAILED VIEW -->
   <div id="film-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 hidden flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-hidden">
-    <div id="film-modal-card" class="film-modal-card bg-zinc-950/95 border border-amber-900/60 rounded-2xl md:rounded-3xl max-w-lg md:max-w-4xl lg:max-w-5xl w-full p-4 sm:p-6 md:p-8 relative shadow-2xl backdrop-blur-xl">
+    <div id="film-modal-card" class="film-modal-card bg-zinc-950/95 border border-amber-900/60 rounded-2xl md:rounded-3xl max-w-lg md:max-w-4xl lg:max-w-5xl w-full p-4 sm:p-6 md:p-8 relative shadow-2xl">
       <!-- Close Button -->
       <button
         id="modal-close-btn"
@@ -672,7 +672,7 @@
 
   <!-- PROJECT MODAL DETAILED VIEW -->
   <div id="project-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 hidden flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-hidden">
-    <div id="project-modal-card" class="project-modal-card bg-zinc-950/95 border border-amber-900/60 rounded-2xl md:rounded-3xl max-w-lg md:max-w-4xl lg:max-w-5xl w-full p-4 sm:p-6 md:p-8 relative shadow-2xl backdrop-blur-xl">
+    <div id="project-modal-card" class="project-modal-card bg-zinc-950/95 border border-amber-900/60 rounded-2xl md:rounded-3xl max-w-lg md:max-w-4xl lg:max-w-5xl w-full p-4 sm:p-6 md:p-8 relative shadow-2xl">
       <!-- Close Button -->
       <button
         id="project-modal-close-btn"

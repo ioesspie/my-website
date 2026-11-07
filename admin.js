@@ -1676,16 +1676,27 @@
     }
   }
 
-  function getLinkIconClass(title, url) {
+  function getLinkIconClass(title, url, explicitIcon) {
+    if (explicitIcon && typeof explicitIcon === 'string' && explicitIcon.trim()) {
+      return explicitIcon.trim();
+    }
     const t = (title || '').toLowerCase();
     const u = (url || '').toLowerCase();
     if (t.includes('github') || u.includes('github.com')) return 'fa-brands fa-github';
+    if (t.includes('gitlab') || u.includes('gitlab.com')) return 'fa-brands fa-gitlab';
+    if (t.includes('bitbucket') || u.includes('bitbucket.org')) return 'fa-brands fa-bitbucket';
     if (t.includes('itch.io') || t.includes('itch') || u.includes('itch.io')) return 'fa-brands fa-itch-io';
     if (t.includes('youtube') || u.includes('youtube.com') || u.includes('youtu.be')) return 'fa-brands fa-youtube';
     if (t.includes('instagram') || u.includes('instagram.com')) return 'fa-brands fa-instagram';
-    if (t.includes('doc') || u.includes('docs.google.com')) return 'fa-solid fa-file-lines';
-    if (t.includes('code') || t.includes('repo') || t.includes('source')) return 'fa-solid fa-code';
+    if (t.includes('steam') || u.includes('steampowered.com') || u.includes('steamcommunity.com')) return 'fa-brands fa-steam';
+    if (t.includes('twitter') || t.includes('x.com') || u.includes('twitter.com') || u.includes('x.com')) return 'fa-brands fa-x-twitter';
+    if (t.includes('linkedin') || u.includes('linkedin.com')) return 'fa-brands fa-linkedin';
+    if (t.includes('doc') || u.includes('docs.google.com') || t.includes('pdf') || t.includes('paper')) return 'fa-solid fa-file-lines';
+    if (t.includes('code') || t.includes('repo') || t.includes('source') || t.includes('git')) return 'fa-solid fa-code';
     if (t.includes('demo') || t.includes('play') || t.includes('game') || t.includes('live') || t.includes('app')) return 'fa-solid fa-play';
+    if (t.includes('download') || t.includes('release')) return 'fa-solid fa-download';
+    if (t.includes('store') || t.includes('shop') || t.includes('buy')) return 'fa-solid fa-bag-shopping';
+    if (t.includes('audio') || t.includes('music') || t.includes('sound') || u.includes('soundcloud.com') || u.includes('spotify.com')) return 'fa-solid fa-music';
     return 'fa-solid fa-arrow-up-right-from-square';
   }
 
@@ -1708,7 +1719,7 @@
           ${(p.links && p.links.length) ? `
             <div class="links">
               ${p.links.map(l => `
-                <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><i class="${esc(getLinkIconClass(l.title, l.url))}" aria-hidden="true"></i> ${esc(l.title)}</a>
+                <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><i class="${esc(getLinkIconClass(l.title, l.url, l.icon))}" aria-hidden="true"></i> ${esc(l.title)}</a>
               `).join('')}
             </div>` : ((p.source_url || p.live_url) ? `
             <div class="links">

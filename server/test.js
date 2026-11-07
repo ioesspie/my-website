@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hifi-test-'));
 const PORT = 3900 + Math.floor(Math.random() * 90);
@@ -1573,3 +1574,252 @@ test('frontend and admin image positioning helpers render accurate styles and wi
     assert.ok(adminJs.includes(cfgKey), `admin.js configures ${cfgKey}`);
   }
 });
+
+// ---------- Chrome Performance, Layer Compositing & Animation Keyframes ----------
+test('performance optimizations: compositor isolation, no animated backdropFilter, clean will-change, and no nested card blur', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'mainStyle.css'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'iancu.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'iancu.html'), 'utf8');
+
+  // 1. Invalid 'will-change: opacity, backdrop-filter;' must be eliminated
+  assert.equal(css.includes('will-change: opacity, backdrop-filter'), false, 'invalid backdrop-filter in will-change must be removed');
+  assert.ok(css.includes('will-change: opacity;'), 'backdrops should promote opacity layer');
+
+  // 2. Spinning vinyl should have hardware layer promotion
+  assert.match(css, /\.spinning\s*\{[^}]*transform:\s*translateZ\(0\)/, '.spinning has translateZ(0) for compositor isolation');
+  assert.match(css, /\.spinning\s*\{[^}]*will-change:\s*transform/, '.spinning has will-change: transform');
+
+  // 3. Web Animations API keyframes in animateBackdrop must NOT animate backdropFilter
+  // (Chromium drops or stalls on animated backdropFilter keyframes; opacity fade is GPU accelerated)
+  const animateBackdropMatch = js.match(/function animateBackdrop\([\s\S]*?\n    \}/);
+  assert.ok(animateBackdropMatch, 'animateBackdrop function exists');
+  assert.equal(animateBackdropMatch[0].includes('backdropFilter: "blur('), false, 'animateBackdrop keyframes must not animate backdropFilter');
+
+  // 4. Modal cards must not have redundant 24px blur underneath opaque background during scaling FLIP
+  assert.match(css, /\.film-modal-card,\s*\.project-modal-card[\s\S]*?backdrop-filter:\s*none/, 'modal cards must disable redundant backdrop blur');
+  assert.equal(html.includes('id="film-modal-card" class="film-modal-card bg-zinc-950/95 border border-amber-900/60 rounded-2xl md:rounded-3xl max-w-lg md:max-w-4xl lg:max-w-5xl w-full p-4 sm:p-6 md:p-8 relative shadow-2xl backdrop-blur-xl'), false, 'film-modal-card should not have backdrop-blur-xl class');
+  assert.equal(html.includes('id="project-modal-card" class="project-modal-card bg-zinc-950/95 border border-amber-900/60 rounded-2xl md:rounded-3xl max-w-lg md:max-w-4xl lg:max-w-5xl w-full p-4 sm:p-6 md:p-8 relative shadow-2xl backdrop-blur-xl'), false, 'project-modal-card should not have backdrop-blur-xl class');
+
+  // 5. Modal open animations must have onfinish / oncancel to release fill: "forwards" compositor lock
+  assert.match(js, /modalCard\._flipAnim = openAnim;\s*openAnim\.onfinish\s*=/, 'modalCard openAnim releases compositor lock');
+  assert.match(js, /modalEl\._backdropAnim = backdropAnim;\s*backdropAnim\.onfinish\s*=/, 'modalEl backdropAnim releases compositor lock');
+});
+
+// ---------- Mobile Volume Slider Interaction & Audio Synchronization ----------
+test('mobile volume slider: touch drag, scroll prevention, sync, and mute/unmute', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'iancu.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'mainStyle.css'), 'utf8');
+
+  // 1. HTML markup has dedicated touch container and touch-none
+  assert.match(html, /id="volume-fader-container"[^>]*touch-none/, 'volume fader container has touch-none');
+  assert.match(css, /#volume-fader-container\s*\{[^}]*touch-action:\s*none/, 'CSS defines touch-action: none on container');
+  assert.match(css, /\.mixer-fader\s*\{[^}]*touch-action:\s*none/, 'CSS defines touch-action: none on fader');
+
+  // 2. DOM simulation for touch tracking
+  const jsCode = fs.readFileSync(path.join(__dirname, '..', 'iancu.js'), 'utf8');
+
+  const listeners = {};
+  function makeEl(id, extra = {}) {
+    return {
+      id,
+      className: '',
+      style: {},
+      attributes: {},
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      getAttribute(k) { return this.attributes[k]; },
+      classList: {
+        _set: new Set(),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      addEventListener(evt, fn) {
+        listeners[id] = listeners[id] || {};
+        listeners[id][evt] = listeners[id][evt] || [];
+        listeners[id][evt].push(fn);
+      },
+      getBoundingClientRect() {
+        return { top: 100, left: 50, width: 32, height: 180, bottom: 280, right: 82 };
+      },
+      ...extra
+    };
+  }
+
+  const containerEl = makeEl('volume-fader-container');
+  const sliderEl = makeEl('volume-slider', { value: '0.8' });
+  const muteBtn = makeEl('mute-btn');
+  const muteIcon = makeEl('mute-icon');
+  const muteLabel = makeEl('mute-label');
+  const volumeDisplay = makeEl('volume-display');
+  const audioEl = makeEl('music-player', { volume: 0.8 });
+
+  const windowListeners = {};
+  const mockWindow = {
+    addEventListener(evt, fn) {
+      windowListeners[evt] = windowListeners[evt] || [];
+      windowListeners[evt].push(fn);
+    },
+    removeEventListener() {},
+    matchMedia() { return { matches: false, addEventListener() {}, addListener() {} }; },
+    innerWidth: 375,
+    innerHeight: 667,
+    location: { protocol: 'http:' }
+  };
+
+  const elements = {
+    'volume-fader-container': containerEl,
+    'volume-slider': sliderEl,
+    'mute-btn': muteBtn,
+    'mute-icon': muteIcon,
+    'mute-label': muteLabel,
+    'volume-display': volumeDisplay,
+    'music-player': audioEl
+  };
+
+  const sandbox = {
+    window: mockWindow,
+    document: {
+      getElementById(id) { return elements[id] || null; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      addEventListener() {},
+      documentElement: { style: {} }
+    },
+    console
+  };
+  sandbox.window.document = sandbox.document;
+
+  vm.createContext(sandbox);
+  vm.runInContext(jsCode, sandbox);
+
+  // Initialize audio and slider
+  sandbox.initAudio();
+  sandbox.setupVolumeSliderTouch();
+
+  // Test 2a: touchstart at top of track (offset Y = 5 within rect top:100 => clientY: 105)
+  // Height is 180, paddingTop 5, paddingBottom 5 -> trackHeight 170.
+  // clientY 105 -> relativeY = 0 -> ratio = 1.0 (100% volume)
+  let touchStartPrevented = false;
+  const touchStartEvent = {
+    touches: [{ clientY: 105 }],
+    preventDefault() { touchStartPrevented = true; }
+  };
+  assert.ok(listeners['volume-fader-container']['touchstart'], 'touchstart listener attached');
+  listeners['volume-fader-container']['touchstart'][0](touchStartEvent);
+
+  assert.equal(touchStartPrevented, true, 'touchstart must call preventDefault to prevent mobile scrolling');
+  assert.equal(sliderEl.value, 1, 'slider value updated to 1');
+  assert.equal(volumeDisplay.textContent, '100%', 'volume display shows 100%');
+  assert.equal(audioEl.volume, 1, 'audio volume set to 1.0');
+  assert.equal(muteBtn.classList.contains('is-muted'), false, 'not muted');
+
+  // Test 2b: touchmove to midpoint (clientY: 100 + 5 + 85 = 190) -> ratio = 0.5 (50% volume)
+  let touchMovePrevented = false;
+  const touchMoveEvent = {
+    touches: [{ clientY: 190 }],
+    preventDefault() { touchMovePrevented = true; }
+  };
+  assert.ok(windowListeners['touchmove'], 'window touchmove listener attached');
+  windowListeners['touchmove'][0](touchMoveEvent);
+
+  assert.equal(touchMovePrevented, true, 'touchmove must call preventDefault while dragging');
+  assert.equal(sliderEl.value, 0.5, 'slider value updated to 0.5');
+  assert.equal(volumeDisplay.textContent, '50%', 'volume display shows 50%');
+  assert.equal(audioEl.volume, 0.5, 'audio volume set to 0.5');
+
+  // Test 2c: Mute audio then drag slider -> auto un-mutes
+  sandbox.toggleMute();
+  assert.equal(muteBtn.classList.contains('is-muted'), true, 'muted via toggleMute');
+  assert.equal(audioEl.volume, 0, 'audio muted to 0');
+
+  // Drag slider upwards to 75%
+  // 170 * (1 - 0.75) + 5 = 47.5 -> clientY = 147.5
+  windowListeners['touchmove'][0]({
+    touches: [{ clientY: 147.5 }],
+    preventDefault() {}
+  });
+  assert.equal(muteBtn.classList.contains('is-muted'), false, 'dragging volume un-mutes automatically');
+  assert.ok(audioEl.volume > 0.7, 'audio volume restored when dragging');
+
+  // Test 2d: touchend stops dragging
+  windowListeners['touchend'][0]();
+});
+
+// ---------- Project Links, Icons & Admin Mappings Verification ----------
+test('project links and icons appear on public website cards, modal, and match admin', () => {
+  const jsCode = fs.readFileSync(path.join(__dirname, '..', 'iancu.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(__dirname, '..', 'admin.js'), 'utf8');
+
+  // 1. Verify getProjectLinkIcon handles all key platforms and explicit icons
+  const sandbox = { window: {}, document: { addEventListener() {} }, console };
+  sandbox.window.document = sandbox.document;
+  vm.createContext(sandbox);
+  vm.runInContext(jsCode, sandbox);
+
+  assert.equal(sandbox.getProjectLinkIcon('GitHub Repo', 'https://github.com/abc'), 'fa-brands fa-github');
+  assert.equal(sandbox.getProjectLinkIcon('GitLab Repo', 'https://gitlab.com/abc'), 'fa-brands fa-gitlab');
+  assert.equal(sandbox.getProjectLinkIcon('Bitbucket Repo', 'https://bitbucket.org/abc'), 'fa-brands fa-bitbucket');
+  assert.equal(sandbox.getProjectLinkIcon('itch.io Page', 'https://abc.itch.io'), 'fa-brands fa-itch-io');
+  assert.equal(sandbox.getProjectLinkIcon('YouTube Demo', 'https://youtu.be/123'), 'fa-brands fa-youtube');
+  assert.equal(sandbox.getProjectLinkIcon('Instagram Page', 'https://instagram.com/abc'), 'fa-brands fa-instagram');
+  assert.equal(sandbox.getProjectLinkIcon('Steam Game', 'https://store.steampowered.com/app/123'), 'fa-brands fa-steam');
+  assert.equal(sandbox.getProjectLinkIcon('Twitter Profile', 'https://x.com/abc'), 'fa-brands fa-x-twitter');
+  assert.equal(sandbox.getProjectLinkIcon('LinkedIn', 'https://linkedin.com/in/abc'), 'fa-brands fa-linkedin');
+  assert.equal(sandbox.getProjectLinkIcon('Project Documentation', 'https://docs.google.com/abc'), 'fa-solid fa-file-lines');
+  assert.equal(sandbox.getProjectLinkIcon('Source Code', 'https://example.com/src'), 'fa-solid fa-code');
+  assert.equal(sandbox.getProjectLinkIcon('Live Demo', 'https://example.com/demo'), 'fa-solid fa-play');
+  assert.equal(sandbox.getProjectLinkIcon('Download Release', 'https://example.com/download'), 'fa-solid fa-download');
+  assert.equal(sandbox.getProjectLinkIcon('Online Store', 'https://example.com/shop'), 'fa-solid fa-bag-shopping');
+  assert.equal(sandbox.getProjectLinkIcon('Soundtrack', 'https://soundcloud.com/abc'), 'fa-solid fa-music');
+  // Explicit icon takes precedence
+  assert.equal(sandbox.getProjectLinkIcon('Custom Link', 'https://example.com', 'fa-solid fa-star'), 'fa-solid fa-star');
+  // Fallback
+  assert.equal(sandbox.getProjectLinkIcon('Generic Link', 'https://example.com'), 'fa-solid fa-arrow-up-right-from-square');
+
+  // 2. Verify admin.js getLinkIconClass mirrors mappings
+  assert.ok(adminJs.includes('getLinkIconClass'), 'admin.js has getLinkIconClass');
+  assert.ok(adminJs.includes('fa-brands fa-github'), 'admin supports github');
+  assert.ok(adminJs.includes('fa-brands fa-itch-io'), 'admin supports itch-io');
+  assert.ok(adminJs.includes('fa-brands fa-youtube'), 'admin supports youtube');
+  assert.ok(adminJs.includes('fa-brands fa-instagram'), 'admin supports instagram');
+  assert.ok(adminJs.includes('fa-brands fa-steam'), 'admin supports steam');
+  assert.ok(adminJs.includes('fa-brands fa-x-twitter'), 'admin supports x-twitter');
+
+  // 3. Verify public website renderProjects includes link badges with icons and thumbnail fallback
+  assert.ok(jsCode.includes('project-card-links'), 'iancu.js renders project-card-links on card');
+  assert.ok(jsCode.includes('fa-solid fa-diagram-project'), 'iancu.js renders diagram-project icon fallback');
+});
+
+// ---------- About Me Overflow & Scrollbar Verification ----------
+test('about me section is scrollable only when necessary without expanding container bubble', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'iancu.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'mainStyle.css'), 'utf8');
+
+  // 1. In HTML, #page-about has overflow-y-auto pr-1
+  assert.match(html, /id="page-about"[^>]*overflow-y-auto/, '#page-about has overflow-y-auto in HTML');
+
+  // 2. In CSS, #page-about is configured in desktop flex rules alongside films and projects
+  assert.match(
+    css,
+    /#panel-info:not\(\.is-panel-zoomed\)\s*#page-about:not\(\.hidden\)/,
+    '#page-about participates in symmetrical height flex rules'
+  );
+  assert.match(
+    css,
+    /#panel-info:not\(\.is-panel-zoomed\)\s*#page-about\s*\{[^}]*flex:\s*1 1 0%[^}]*overflow-y:\s*auto/,
+    '#page-about has flex 1 1 0% and overflow-y: auto'
+  );
+
+  // 3. Zoomed panel also constrains #page-about
+  assert.match(
+    css,
+    /#zoom-frame-info\.is-zoomed\s*#page-about/,
+    'zoomed info panel constrains #page-about height'
+  );
+
+  // 4. Custom retro scrollbar styling exists
+  assert.match(css, /scrollbar-width:\s*thin/, 'CSS supports thin scrollbars');
+  assert.match(css, /scrollbar-color:\s*#4a2e2b/, 'CSS scrollbar-color matches retro aesthetic');
+  assert.match(css, /::-webkit-scrollbar/, 'CSS defines webkit-scrollbar');
+});
+
