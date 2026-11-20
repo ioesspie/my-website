@@ -1,14 +1,20 @@
 #!/bin/sh
-# Convenience wrapper for administrators. Reads DB_PATH / UPLOADS_DIR / BACKUP_* from the production env files
-# (nothing else from them is read or printed) and runs the backup tool.
+# Convenience wrapper for administrators. Reads DB_PATH / UPLOADS_DIR / BACKUP_* (and OCI_* for transfer-oci)
+# from the production env files (nothing else from them is read or printed) and runs the backup tools.
 #
 #   sudo -u ioesspie /var/www/ioesspie/app/scripts/backup/ioesspie-backup status
 #   sudo -u ioesspie /var/www/ioesspie/app/scripts/backup/ioesspie-backup restore extract <id> --dest DIR
+#   sudo -u ioesspie /var/www/ioesspie/app/scripts/backup/ioesspie-backup transfer-oci [--dry-run] [--json]
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NODE="${NODE:-node}"
+ENV_DIR="${IOESSPIE_ENV_DIR:-/etc/ioesspie}"
 if [ "${1:-}" = "restore" ]; then
   shift
-  exec "$NODE" "$HERE/restore.js" --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"
+  exec "$NODE" "$HERE/restore.js" --require-env-from "$ENV_DIR/portfolio.env" --env-from "$ENV_DIR/backup.env" "$@"
 fi
-exec "$NODE" "$HERE/backup.js" --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"
+if [ "${1:-}" = "transfer-oci" ]; then
+  shift
+  exec "$NODE" "$HERE/transfer-oci.js" --require-env-from "$ENV_DIR/portfolio.env" --env-from "$ENV_DIR/backup.env" --require-env-from "$ENV_DIR/oci-transfer.env" "$@"
+fi
+exec "$NODE" "$HERE/backup.js" --require-env-from "$ENV_DIR/portfolio.env" --env-from "$ENV_DIR/backup.env" "$@"

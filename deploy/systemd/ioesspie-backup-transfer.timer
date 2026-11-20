@@ -1,0 +1,17 @@
+# Installed to: /etc/systemd/system/ioesspie-backup-transfer.timer   (MANUAL step on Oracle)
+
+[Unit]
+Description=Daily and periodic retry timer for ioesspie OCI backup transfer
+
+[Timer]
+# Run daily at 03:20 server time (20 minutes after ioesspie-backup.timer at 03:00),
+# plus every 6 hours (09:20, 15:20, 21:20) so transient network/OCI failures or missed
+# uploads are automatically retried even if the next daily backup has not run or failed.
+OnCalendar=*-*-* 03,09,15,21:20:00
+Persistent=true
+RandomizedDelaySec=120
+AccuracySec=1min
+Unit=ioesspie-backup-transfer.service
+
+[Install]
+WantedBy=timers.target

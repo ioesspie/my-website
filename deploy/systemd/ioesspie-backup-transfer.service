@@ -1,0 +1,49 @@
+# Installed to: /etc/systemd/system/ioesspie-backup-transfer.service   (MANUAL step on Oracle)
+#
+# Uploads pending valid local backup sets from /var/backups/ioesspie/sets/ to OCI Object Storage,
+# verifies remote SHA256SUMS and object Content-MD5/sizes, records verified markers in
+# /var/backups/ioesspie/state/<id>.oci.json, and enforces cloud retention (OCI_KEEP_SETS=5).
+# Never modifies live database/uploads and never deletes local staged sets directly.
+
+[Unit]
+Description=ioesspie portfolio off-site backup transfer to OCI Object Storage
+Documentation=file:///var/www/ioesspie/app/docs/BACKUP_GUIDE.md
+After=network-online.target local-fs.target ioesspie-backup.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ioesspie
+Group=ioesspie
+WorkingDirectory=/var/www/ioesspie/app
+
+# Configuration: transfer-oci.js reads ONLY DB_PATH, UPLOADS_DIR, BACKUP_*, and OCI_* directly from
+# these files (--require-env-from fails closed if a required file is missing or unreadable by User=ioesspie;
+# later files override earlier ones). Application secrets in portfolio.env (SESSION_SECRET, API keys, ...)
+# are never placed into this unit's process environment.
+ExecStart=/usr/bin/node /var/www/ioesspie/app/scripts/backup/transfer-oci.js --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env --require-env-from /etc/ioesspie/oci-transfer.env
+SyslogIdentifier=ioesspie-backup-transfer
+TimeoutStartSec=1h
+
+# Resource limits matching ioesspie-backup.service
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=50%
+MemoryHigh=384M
+MemoryMax=512M
+
+# Minimum privileges. Needs write access only to /var/backups/ioesspie (for transfer-oci.lock,
+# backup.lock, state/<id>.oci.json markers, and transfer-status.json) and network access for
+# OCI Object Storage HTTPS + OCI IMDSv2 (169.254.169.254).
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/ioesspie
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+# Omit RestrictSUIDSGID=true for consistency with ioesspie-backup.service on Ubuntu ARM64.
+LockPersonality=true
