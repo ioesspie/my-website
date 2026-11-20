@@ -16,15 +16,13 @@ User=ioesspie
 Group=ioesspie
 WorkingDirectory=/var/www/ioesspie/app
 
-# Defaults; the env files below override them, so the real production configuration always wins.
-Environment=DB_PATH=/var/lib/ioesspie/portfolio.db
-Environment=UPLOADS_DIR=/var/lib/ioesspie/uploads
-Environment=BACKUP_DIR=/var/backups/ioesspie
-EnvironmentFile=-/etc/ioesspie/portfolio.env
-EnvironmentFile=-/etc/ioesspie/backup.env
-
+# Configuration: backup.js reads ONLY DB_PATH, UPLOADS_DIR and BACKUP_* directly from these files
+# (--require-env-from fails closed if portfolio.env is missing or unreadable by User=ioesspie; later
+# --env-from files override earlier ones). Secrets in portfolio.env (SESSION_SECRET, API keys, ...)
+# are never placed into this unit's process environment.
+# Ensure /etc/ioesspie is root:ioesspie 0750 and /etc/ioesspie/portfolio.env is root:ioesspie 0640.
 # Check the node path with `command -v node` and `systemctl cat ioesspie.service`; use the same one.
-ExecStart=/usr/bin/node /var/www/ioesspie/app/scripts/backup/backup.js create
+ExecStart=/usr/bin/node /var/www/ioesspie/app/scripts/backup/backup.js --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env create
 SyslogIdentifier=ioesspie-backup
 TimeoutStartSec=1h
 
@@ -47,5 +45,6 @@ ReadOnlyPaths=/var/lib/ioesspie/uploads
 PrivateDevices=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
-RestrictSUIDSGID=true
+# Omit RestrictSUIDSGID=true: systemd blocks openat2() with ENOSYS under it, breaking GNU tar 1.35
+# on Ubuntu 26.04 / glibc 2.43 ARM64. NoNewPrivileges=true, User=ioesspie and UMask=0077 remain active.
 LockPersonality=true

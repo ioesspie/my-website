@@ -1,7 +1,33 @@
-passwords.txt
+# --- dependencies, local data and secrets ---
 node_modules/
 data/
 uploads/
-.env
-*.db
+passwords.txt
 to-do.txt
+.env
+.env.*
+!.env.example
+*.env
+
+# --- backups: never commit them (local backups belong OUTSIDE the repo, see docs/BACKUP_GUIDE.md) ---
+/backups/
+/restore-test*/
+/pre-restore-*/
+*.tar.gz
+*.tgz
+*.partial
+*.restoring
+
+# --- SQLite databases and side files (WAL mode creates -wal/-shm next to the .db) ---
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+
+# --- macOS ---
+.DS_Store

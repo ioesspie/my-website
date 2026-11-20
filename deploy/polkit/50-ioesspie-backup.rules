@@ -1,0 +1,20 @@
+// Installed to: /etc/polkit-1/rules.d/50-ioesspie-backup.rules   (MANUAL step on Oracle; this file in Git does nothing until installed)
+// See docs/BACKUP_GUIDE.md, section "Backup button in the admin dashboard".
+//
+// Install with mode 0644 (do NOT use 0600 root:root — on Ubuntu 24.04 polkitd runs as user "polkitd" and needs read access):
+//   sudo install -m 0644 deploy/polkit/50-ioesspie-backup.rules /etc/polkit-1/rules.d/
+//
+// Verify authorization without starting a backup (must run via sudo because polkitd only accepts --detail from uid 0):
+//   sudo pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$(systemctl show -p MainPID --value ioesspie.service)" --detail unit ioesspie-backup.service --detail verb start && echo "POLKIT OK"
+//
+// Lets the Linux user that runs the web app start ONE fixed unit (ioesspie-backup.service) and nothing else:
+// no other unit, no stop/restart/enable, no sudo, no shell. Replace "ioesspie" below with the user from
+//   systemctl show -p User --value ioesspie.service
+polkit.addRule(function (action, subject) {
+  if (action.id === "org.freedesktop.systemd1.manage-units" &&
+      action.lookup("unit") === "ioesspie-backup.service" &&
+      action.lookup("verb") === "start" &&
+      subject.user === "ioesspie") {
+    return polkit.Result.YES;
+  }
+});

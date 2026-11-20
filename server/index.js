@@ -17,6 +17,7 @@ const { publicRouter: publicAbout, adminRouter: adminAbout } = require('./routes
 const { publicRouter: publicTracks, adminRouter: adminTracks } = require('./routes/tracks');
 const { publicRouter: publicSettings, adminRouter: adminSettings } = require('./routes/settings');
 const tmdbRoutes = require('./routes/tmdb');
+const createBackupRouter = require('./routes/backup');
 const uploadRoutes = require('./routes/upload');
 const { UPLOADS_DIR } = uploadRoutes;
 
@@ -118,6 +119,7 @@ app.use('/api/admin/tracks', adminTracks);
 app.use('/api/admin/settings', adminSettings);
 app.use('/api/admin/upload', uploadRoutes);
 app.use('/api/admin/movies', tmdbRoutes);       // optional TMDB lookup for the film form (needs TMDB_API_KEY)
+app.use('/api/admin/backup', createBackupRouter()); // manual backup trigger (CSRF token; ADMIN_BACKUP_MODE=systemd|local, off by default)
 
 // Unknown API routes → JSON 404
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));

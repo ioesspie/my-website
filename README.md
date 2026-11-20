@@ -46,7 +46,7 @@ The `/admin` page itself is just a login shell — all data and actions are enfo
 | Secrets | `.env` | No |
 | Schema | `migrations/*.sql` | Yes |
 
-**Backup** = copy `data/` and `uploads/` (stop the server first, or use `sqlite3 data/portfolio.db ".backup backup.db"`).
+**Backup**: never copy the live `portfolio.db` file by itself (it runs in WAL mode). Production uses the tooling in `scripts/backup/` (SQLite online backup + uploads archive, systemd timer) — see [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md). For a quick local copy, stop the server first or use `sqlite3 data/portfolio.db ".backup backup.db"`.
 
 ## Schema changes
 
@@ -194,4 +194,3 @@ Set `NODE_ENV=production`, a fresh `SESSION_SECRET`, `RESEND_API_KEY`, `CONTACT_
 `CONTACT_TO_EMAIL`, `TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY`, serve over HTTPS, and mount the persistent disk for `data/` and `uploads/`
 (or point `DB_PATH` / `UPLOADS_DIR` at it).
 Hosts with ephemeral filesystems (e.g. free tiers without a disk, serverless) will lose data on redeploy.
-

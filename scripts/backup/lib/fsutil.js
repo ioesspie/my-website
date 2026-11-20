@@ -91,7 +91,7 @@ function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, COPYFILE_DISABLE: '1', LC_ALL: 'C' }
+      env: { ...process.env, COPYFILE_DISABLE: '1', LC_ALL: 'C.UTF-8' }
     });
     const out = [];
     const err = [];

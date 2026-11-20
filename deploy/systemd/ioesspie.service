@@ -1,0 +1,44 @@
+# Installed to: /etc/systemd/system/ioesspie.service   (copying it there is a MANUAL step on Oracle;
+# this file in Git does nothing until you install it - see docs/BACKUP_GUIDE.md section 3)
+#
+# Runs the Express portfolio web application as unprivileged user "ioesspie".
+# Grants access only to /var/lib/ioesspie (database + uploads); /var/backups/ioesspie is hidden
+# via InaccessiblePaths=-/var/backups/ioesspie. Dashboard backups ("ADMIN_BACKUP_MODE=systemd")
+# work by starting ioesspie-backup.service over system D-Bus via deploy/polkit/50-ioesspie-backup.rules.
+
+[Unit]
+Description=ioesspie portfolio web application
+Documentation=file:///var/www/ioesspie/app/docs/BACKUP_GUIDE.md
+After=network.target local-fs.target dbus.service polkit.service
+
+[Service]
+Type=simple
+User=ioesspie
+Group=ioesspie
+WorkingDirectory=/var/www/ioesspie/app
+EnvironmentFile=/etc/ioesspie/portfolio.env
+ExecStart=/usr/bin/node /var/www/ioesspie/app/server/index.js
+SyslogIdentifier=ioesspie
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Minimum privileges for the web process. Never grant access to /var/backups/ioesspie,
+# and do NOT set PrivateUsers=true (Polkit must see real subject.user === "ioesspie").
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ioesspie
+InaccessiblePaths=-/var/backups/ioesspie
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+# Omit RestrictSUIDSGID=true for consistency with ioesspie-backup.service on Ubuntu 26.04 / glibc 2.43 ARM64
+# (NoNewPrivileges=true, User=ioesspie, UMask=0027 and ProtectSystem=strict remain active).
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

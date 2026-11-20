@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const Database = require('better-sqlite3');
 
-const { loadConfig } = require('../lib/config');
+const { loadConfig, loadEnvFiles, parseEnvFile, REPO_ROOT } = require('../lib/config');
 const { createBackup } = require('../lib/create');
 const { validateSet } = require('../lib/validate');
 const { pruneStaging } = require('../lib/prune');
@@ -25,6 +25,7 @@ const { sha256File } = require('../lib/fsutil');
 
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const CLI = path.join(__dirname, '..', 'backup.js');
+const RESTORE_CLI = path.join(__dirname, '..', 'restore.js');
 const log = require('../lib/log');
 log.info = () => {}; log.warn = () => {}; // keep test output readable
 
@@ -237,6 +238,9 @@ test('validation detects tampering, corruption and mixed-up sets', async () => {
     const cfg = fx.cfg();
     const a = await createBackup(cfg);
     fx.db.prepare("insert into films(title,status) values ('later','draft')").run();
+    const extraImg = path.join(fx.uploadsDir, 'images', 'later.jpg');
+    fs.writeFileSync(extraImg, crypto.randomBytes(512));
+    fs.utimesSync(extraImg, new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
     await new Promise((r) => setTimeout(r, 1100));
     const b = await createBackup(cfg);
     const copy = (src, name) => { const d = path.join(fx.root, name); fs.cpSync(src, d, { recursive: true }); return d; };
@@ -456,5 +460,222 @@ test('manifest contains the documented fields', async () => {
     assert.ok(m.database.schema_sha256 && m.database.latest_migration);
     assert.ok(m.uploads.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256)));
     assert.deepEqual(fmt.checkManifestShape(m), []);
+  } finally { fx.cleanup(); }
+});
+
+test('config: precedence aligns with systemd, fails closed on missing/unreadable files, resolves relative paths from REPO_ROOT', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-cfg-test-'));
+  const prevCwd = process.cwd();
+  const portfolioEnv = path.join(dir, 'portfolio.env');
+  const backupEnv = path.join(dir, 'backup.env');
+  const secretEnv = path.join(dir, 'unreadable.env');
+  try {
+    assert.deepEqual(
+      parseEnvFile('DB_PATH="./d.db" # trailing\nUPLOADS_DIR=\'./u\' # single\nexport BACKUP_LOCAL_KEEP=4 # inline\n'),
+      { DB_PATH: './d.db', UPLOADS_DIR: './u', BACKUP_LOCAL_KEEP: '4' }
+    );
+
+    fs.writeFileSync(portfolioEnv, 'DB_PATH=/p/db\nUPLOADS_DIR=/p/up\nBACKUP_LOCAL_KEEP=9\nSESSION_SECRET=ignored\n');
+    fs.writeFileSync(backupEnv, 'BACKUP_LOCAL_KEEP=7\nBACKUP_DIR=/b/dir\n');
+    const env = { BACKUP_MIN_FREE_MB: '123' };
+    const inherited = loadEnvFiles([portfolioEnv], env, { required: true });
+    loadEnvFiles([backupEnv, path.join(dir, 'optional-missing.env')], env, { required: false, inherited });
+    assert.equal(env.DB_PATH, '/p/db');
+    assert.equal(env.BACKUP_LOCAL_KEEP, '7', 'later file overrides earlier file');
+    assert.equal(env.BACKUP_MIN_FREE_MB, '123', 'real process environment overrides files');
+    assert.equal(env.SESSION_SECRET, undefined, 'secrets are ignored');
+
+    assert.throws(
+      () => loadEnvFiles([path.join(dir, 'missing-required.env')], {}, { required: true }),
+      /Cannot read env file/
+    );
+
+    if (!process.getuid || process.getuid() !== 0) {
+      fs.writeFileSync(secretEnv, 'BACKUP_LOCAL_KEEP=5\n', { mode: 0o000 });
+      assert.throws(() => loadEnvFiles([secretEnv], {}, { required: true }), /Cannot read env file/);
+      assert.throws(() => loadEnvFiles([secretEnv], {}, { required: false }), /Cannot read env file/);
+    }
+
+    process.chdir(dir);
+    const relCfg = loadConfig({ DB_PATH: './data/test.db', UPLOADS_DIR: './uploads', BACKUP_DIR: path.join(dir, 'bk') });
+    assert.equal(relCfg.dbPath, path.join(REPO_ROOT, 'data', 'test.db'));
+    assert.equal(relCfg.uploadsDir, path.join(REPO_ROOT, 'uploads'));
+
+    const cliFail = spawnSync(process.execPath, [CLI, '--require-env-from', path.join(dir, 'nope.env'), 'status'], { encoding: 'utf8' });
+    assert.equal(cliFail.status, 1);
+    assert.match(cliFail.stderr, /Cannot read env file/);
+  } finally {
+    process.chdir(prevCwd);
+    try { fs.chmodSync(secretEnv, 0o600); } catch (e) { /* */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cleanTmp removes leftover .partial/.deleting dirs without deleting unrelated scratch dirs', async () => {
+  const fx = makeFixture();
+  try {
+    const cfg = fx.cfg();
+    store.ensureLayout(cfg);
+    const scratch = path.join(cfg.paths.tmp, 'verify-uploads-concurrent');
+    fs.mkdirSync(scratch, { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'marker.txt'), 'keep');
+    fs.mkdirSync(path.join(cfg.paths.tmp, '20260101T000000Z-deadbeef.partial'), { recursive: true });
+    fs.mkdirSync(path.join(cfg.paths.tmp, '20260101T000000Z-deadbeef.deleting'), { recursive: true });
+
+    const { dir } = await createBackup(cfg);
+    assert.equal(fs.existsSync(path.join(scratch, 'marker.txt')), true, 'active scratch dir was preserved');
+    assert.equal(fs.existsSync(path.join(cfg.paths.tmp, '20260101T000000Z-deadbeef.partial')), false);
+    assert.equal(fs.existsSync(path.join(cfg.paths.tmp, '20260101T000000Z-deadbeef.deleting')), false);
+    assert.equal((await validateSet(dir, { deep: true, tmpBase: os.tmpdir() })).valid, true);
+  } finally { fx.cleanup(); }
+});
+
+test('atomic lock prevents races across concurrent processes for both fresh and stale locks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-lock-race-'));
+  const lockPath = path.join(dir, 'backup.lock');
+  const lockModule = JSON.stringify(require.resolve('../lib/lock'));
+  const script = `
+    const { acquireLock } = require(${lockModule});
+    try {
+      const release = acquireLock(${JSON.stringify(lockPath)});
+      process.stdout.write('ACQUIRED\\n');
+      process.stdin.resume();
+      process.stdin.on('end', () => { release(); process.exit(0); });
+    } catch (e) {
+      if (e.code === 'LOCKED') { process.stdout.write('LOCKED\\n'); process.exit(75); }
+      process.stderr.write(String(e && e.stack || e));
+      process.exit(1);
+    }
+  `;
+  async function runRace() {
+    const children = [];
+    const closePromises = [];
+    const stderrs = [];
+    let acquired = 0;
+    let locked = 0;
+    let winner = null;
+    for (let i = 0; i < 6; i++) {
+      const c = spawn(process.execPath, ['-e', script], { stdio: ['pipe', 'pipe', 'pipe'] });
+      closePromises.push(new Promise((r) => c.once('close', r)));
+      c.stderr.on('data', (d) => stderrs.push(String(d)));
+      c.stdout.on('data', (d) => {
+        for (const line of String(d).split('\n').filter(Boolean)) {
+          if (line === 'ACQUIRED') { acquired++; winner = c; }
+          if (line === 'LOCKED') locked++;
+        }
+      });
+      children.push(c);
+    }
+    try {
+      const deadline = Date.now() + 8000;
+      while (acquired + locked < 6 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(acquired, 1, `expected exactly 1 lock winner, got ${acquired}; stderr=${stderrs.join('')}`);
+      assert.equal(locked, 5, `expected 5 locked losers, got ${locked}; stderr=${stderrs.join('')}`);
+      winner.stdin.end();
+      await Promise.all(closePromises);
+      assert.deepEqual(fs.readdirSync(dir), [], 'no lock, .init-*, or .reap leftovers');
+    } catch (e) {
+      for (const c of children) { try { c.kill('SIGKILL'); } catch (ke) { /* */ } }
+      throw e;
+    }
+  }
+  try {
+    await runRace();
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 2 ** 22 - 3, started_at: 'stale' }));
+    await runRace();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('restore plan handles missing and corrupted live databases gracefully', async () => {
+  const fx = makeFixture();
+  try {
+    const cfg = fx.cfg();
+    const { dir, manifest } = await createBackup(cfg);
+
+    const missingDb = path.join(fx.root, 'missing.db');
+    const pMissing = planRestore({ ...cfg, dbPath: missingDb }, manifest);
+    assert.equal(pMissing.live_integrity_ok, false);
+    assert.equal(pMissing.liveIsNewer, false);
+    assert.ok(pMissing.live_error);
+    const cliMissing = spawnSync(process.execPath, [RESTORE_CLI, 'plan', dir], {
+      env: { ...process.env, ...fx.env({ DB_PATH: missingDb }) }, encoding: 'utf8'
+    });
+    assert.equal(cliMissing.status, 0);
+    assert.match(cliMissing.stdout, /Live DB integrity: PROBLEM/);
+
+    const corruptDb = path.join(fx.root, 'corrupt.db');
+    fs.writeFileSync(corruptDb, crypto.randomBytes(8192));
+    const pCorrupt = planRestore({ ...cfg, dbPath: corruptDb }, manifest);
+    assert.equal(pCorrupt.live_integrity_ok, false);
+    assert.equal(pCorrupt.liveIsNewer, false);
+    assert.ok(pCorrupt.live_error);
+    const cliCorrupt = spawnSync(process.execPath, [RESTORE_CLI, 'plan', dir], {
+      env: { ...process.env, ...fx.env({ DB_PATH: corruptDb }) }, encoding: 'utf8'
+    });
+    assert.equal(cliCorrupt.status, 0);
+    assert.match(cliCorrupt.stdout, /Live DB integrity: PROBLEM/);
+  } finally { fx.cleanup(); }
+});
+
+test('status reports a problem when unverified staged sets exceed BACKUP_PENDING_WARN', async () => {
+  const fx = makeFixture();
+  try {
+    const cfg = fx.cfg({ BACKUP_PENDING_WARN: '1' }); // required destination defaults to "oci"
+    await makeSets(fx, cfg, 2);
+    const res = spawnSync(process.execPath, [CLI, 'status', '--json'], {
+      env: { ...process.env, ...fx.env({ BACKUP_PENDING_WARN: '1' }) }, encoding: 'utf8'
+    });
+    assert.equal(res.status, 1);
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.healthy, false);
+    assert.equal(summary.sets_waiting_for_external_verification, 2);
+    assert.ok(summary.problems.some((p) => /waiting for external verification/.test(p)));
+  } finally { fx.cleanup(); }
+});
+
+test('UTF-8 filenames in uploads archive, validate deep, and restore cleanly', async () => {
+  const fx = makeFixture();
+  try {
+    // macOS bsdtar normalizes tar entry names to NFD while Linux GNU tar preserves NFC bytes as-is.
+    const utf8Rel = 'images/café-über-π.jpg'.normalize(process.platform === 'darwin' ? 'NFD' : 'NFC');
+    const utf8Buf = crypto.randomBytes(1234);
+    const utf8Path = path.join(fx.uploadsDir, utf8Rel);
+    fs.writeFileSync(utf8Path, utf8Buf);
+    fs.utimesSync(utf8Path, new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
+
+    const cfg = fx.cfg();
+    const { dir, manifest } = await createBackup(cfg);
+    assert.equal(manifest.uploads.file_count, 4);
+    assert.ok(manifest.uploads.files.some((f) => f.path === utf8Rel));
+    const v = await validateSet(dir, { deep: true });
+    assert.equal(v.valid, true, v.errors.join(';'));
+
+    const dest = path.join(fx.root, 'restore-utf8');
+    const r = await extractSet(cfg, dir, dest);
+    assert.equal(r.ok, true, r.problems.join(';'));
+    assert.deepEqual(fs.readFileSync(path.join(dest, 'uploads', utf8Rel)), utf8Buf);
+  } finally { fx.cleanup(); }
+});
+
+test('empty uploads directory backs up, validates deep, and restores cleanly', async () => {
+  const fx = makeFixture();
+  try {
+    const emptyUploads = path.join(fx.root, 'empty-uploads');
+    fs.mkdirSync(emptyUploads, { recursive: true });
+    const cfg = fx.cfg({ UPLOADS_DIR: emptyUploads });
+    const { dir, manifest } = await createBackup(cfg);
+    assert.equal(manifest.uploads.file_count, 0);
+    assert.equal(manifest.uploads.directory_count, 0);
+    const v = await validateSet(dir, { deep: true });
+    assert.equal(v.valid, true, v.errors.join(';'));
+
+    const dest = path.join(fx.root, 'restore-empty');
+    const r = await extractSet(cfg, dir, dest);
+    assert.equal(r.ok, true, r.problems.join(';'));
+    assert.deepEqual(fs.readdirSync(path.join(dest, 'uploads')), []);
   } finally { fx.cleanup(); }
 });

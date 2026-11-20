@@ -79,7 +79,8 @@
 
   const fmtDate = s => {
     if (!s) return '—';
-    const d = new Date(String(s).replace(' ', 'T') + 'Z');
+    const str = String(s).trim().replace(' ', 'T');
+    const d = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(str) ? str : str + 'Z');
     return isNaN(d) ? s : d.toLocaleString();
   };
   const starText = r => {
@@ -2215,10 +2216,99 @@
     focusHeading();
   }
 
+  /* ---------- Manual backup (server runs the existing backup tool; see docs/BACKUP_GUIDE.md) ---------- */
+  let backupRunning = false;
+  function renderBackupStatus(st) {
+    const statusEl = $('#backup-status');
+    const btn = $('#backup-btn');
+    if (!statusEl || !btn) return;
+    if (!st) {
+      statusEl.textContent = 'Backup status could not be loaded.';
+      statusEl.className = 'muted small';
+      return;
+    }
+    if (!st.enabled) {
+      statusEl.textContent = 'Dashboard backups are disabled on this server (ADMIN_BACKUP_MODE is not set).';
+      statusEl.className = 'muted small';
+      btn.disabled = true;
+      return;
+    }
+    if (!st.available) {
+      statusEl.textContent = 'Backup service is currently unavailable. Check the server configuration.';
+      statusEl.className = 'alert error';
+      btn.disabled = true;
+      return;
+    }
+    const isRunning = backupRunning || Boolean(st.running);
+    const parts = [`Mode: ${st.mode}`];
+    if (isRunning) {
+      parts.push('Status: backup currently running…');
+    } else if (st.last_result) {
+      const labelMap = { ok: 'succeeded', failed: 'failed', timeout: 'timed out', unavailable: 'unavailable', busy: 'busy' };
+      const label = labelMap[st.last_result] || st.last_result;
+      const when = st.last_finished_at ? ` (${fmtDate(st.last_finished_at)})` : '';
+      const idText = st.last_backup_id ? ` · ID: ${st.last_backup_id}` : '';
+      parts.push(`Last run: ${label}${when}${idText}`);
+    } else {
+      parts.push('Last run: none recorded yet');
+    }
+    if (!isRunning && st.cooldown_remaining_seconds > 0) {
+      parts.push(`Cooldown: ${st.cooldown_remaining_seconds}s remaining`);
+    }
+    statusEl.textContent = parts.join(' · ');
+    statusEl.className = (!isRunning && st.last_result === 'failed') ? 'alert error' : 'muted small';
+    btn.disabled = isRunning;
+  }
+
+  async function createBackup() {
+    if (backupRunning) return;          // ignore repeated clicks while a request is in flight
+    backupRunning = true;
+    const btn = $('#backup-btn');
+    const msg = $('#backup-msg');
+    const show = (text, kind) => { msg.className = 'alert' + (kind ? ' ' + kind : ''); msg.textContent = text; msg.hidden = false; };
+    const label = btn.innerHTML;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Backing up…';
+    show('Backup running… this can take a minute. Please keep this page open.', 'info');
+    try {
+      await busy(btn, async () => {
+        const { token } = await api('GET', '/api/admin/backup/csrf');
+        const res = await fetch('/api/admin/backup', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'X-CSRF-Token': token }
+        });
+        let data = null;
+        try { data = await res.json(); } catch { /* non-JSON body */ }
+        if (res.status === 401) { showLogin('Your session has expired. Please sign in again.'); return; }
+        if (res.ok) {
+          show(((data && data.message) || 'Backup completed.') + (data && data.backup_id ? ` ID: ${data.backup_id}` : ''));
+          toast('Backup completed.');
+        } else if (res.status === 409) {
+          show((data && data.error) || 'A backup is already running.', 'info');
+        } else if (res.status === 429) {
+          show((data && data.error) || 'A backup ran recently. Please wait before starting another.', 'info');
+        } else if (res.status === 504) {
+          show((data && data.error) || 'The request timed out while waiting for the server. The backup may still be running in the background — check server status or logs before trying again.', 'info');
+        } else {
+          show((data && data.error) || `Backup failed (${res.status}).`, 'error');
+          toast('Backup failed.', 'error');
+        }
+      });
+    } catch (e) {
+      if (!(e && e.status === 401)) show(e && e.status === 0 ? e.message : 'Backup could not be started. Please try again.', 'error');
+    } finally {
+      const b = $('#backup-btn');
+      if (b) b.innerHTML = label;
+      backupRunning = false;
+      api('GET', '/api/admin/backup/status').then(renderBackupStatus).catch(() => {});
+    }
+  }
+
   /* ---------- Settings ---------- */
   async function renderSettings() {
     loading();
-    const s = await api('GET', '/api/settings');
+    const [s, backupSt] = await Promise.all([
+      api('GET', '/api/settings'),
+      api('GET', '/api/admin/backup/status').catch(() => null)
+    ]);
     view.innerHTML = `
       ${pageHead('Settings', 'Site-wide defaults, stored separately from your music.')}
       <form id="settings-form" class="panel" novalidate>
@@ -2232,12 +2322,21 @@
           <p class="hint">Visitors can still toggle the effect on the turntable. Browsers only start audio after a click.</p></div>
         <div class="actions"><button class="btn primary" type="submit">Save settings</button>
           <button class="btn" type="button" id="s-reset">Reset changes</button><span id="dirty-note" class="dirty-note" hidden>● Unsaved changes</span></div>
-      </form>`;
+      </form>
+      <section class="panel" id="backup-panel" aria-labelledby="backup-title">
+        <h2 id="backup-title">Backup</h2>
+        <p class="hint">Creates the same verified backup as the nightly scheduled one (database and uploads). It is stored on the server only; it is not an off-site copy.</p>
+        <p id="backup-status" class="muted small" role="status" aria-live="polite"></p>
+        <div id="backup-msg" class="alert" role="status" aria-live="polite" hidden></div>
+        <div class="actions"><button class="btn primary" type="button" id="backup-btn"><i class="fa-solid fa-database" aria-hidden="true"></i> Create Backup</button></div>
+      </section>`;
     const form = $('#settings-form');
     $('#s-vol').addEventListener('input', e => { $('#s-vol-out').textContent = `${Math.round(e.target.value * 100)}%`; });
     form.addEventListener('input', () => setDirty(true));
     form.addEventListener('change', () => setDirty(true));
     $('#s-reset').addEventListener('click', () => { setDirty(false); renderSettings().then(focusHeading); });
+    $('#backup-btn').addEventListener('click', () => createBackup());
+    renderBackupStatus(backupSt);
     form.addEventListener('submit', e => {
       e.preventDefault();
       guard(async () => {

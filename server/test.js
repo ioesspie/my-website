@@ -256,7 +256,10 @@ test('anonymous visitors get 401 on every admin endpoint', async () => {
     ['POST', '/api/admin/tracks', { title: 'x', audio_path: 'https://e.com/a.mp3' }],
     ['PUT', '/api/admin/tracks/1/set-current'],
     ['PUT', '/api/admin/settings', { crackle_enabled: true }],
-    ['GET', '/api/auth/check']
+    ['GET', '/api/auth/check'],
+    ['GET', '/api/admin/backup/status'],
+    ['GET', '/api/admin/backup/csrf'],
+    ['POST', '/api/admin/backup']
   ];
   for (const [m, u, b] of calls) {
     const r = await api(m, u, { body: b, auth: false });
@@ -292,6 +295,23 @@ test('login succeeds with correct credentials and sets an HttpOnly session cooki
   const check = await api('GET', '/api/auth/check');
   assert.equal(check.status, 200);
   assert.equal(check.body.username, ADMIN.username);
+});
+
+// ---------- Admin backup button (wiring only; behaviour is covered in server/backup-route.test.js) ----------
+test('admin backup endpoint: CSRF token required, and disabled unless ADMIN_BACKUP_MODE is set (nothing is run)', async () => {
+  const st = await api('GET', '/api/admin/backup/status');
+  assert.equal(st.status, 200);
+  assert.equal(st.body.enabled, false);
+  const noToken = await api('POST', '/api/admin/backup');
+  assert.equal(noToken.status, 403);
+  const bad = await api('POST', '/api/admin/backup', { headers: { 'X-CSRF-Token': 'nope' } });
+  assert.equal(bad.status, 403);
+  const t = await api('GET', '/api/admin/backup/csrf');
+  assert.equal(t.status, 200);
+  assert.match(t.body.token, /^[0-9a-f]{64}$/);
+  const r = await api('POST', '/api/admin/backup', { headers: { 'X-CSRF-Token': t.body.token } });
+  assert.equal(r.status, 503, 'the test server has no ADMIN_BACKUP_MODE, so no backup may start');
+  assert.equal(r.body.code, 'BACKUP_DISABLED');
 });
 
 // ---------- Film reviews CRUD ----------

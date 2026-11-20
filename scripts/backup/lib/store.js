@@ -88,10 +88,11 @@ function recordFailure(cfg, id, error) {
   for (const f of all.slice(0, Math.max(0, all.length - cfg.failedRecordsKeep))) fs.rmSync(path.join(cfg.paths.failed, f), { force: true });
 }
 
-/** Remove everything in tmp/. Only call while holding the lock (nothing else can be using it). */
+/** Remove leftover backup-writer temp entries in tmp/ without disturbing unrelated scratch dirs. */
 function cleanTmp(cfg) {
   const removed = [];
   for (const name of fs.readdirSync(cfg.paths.tmp)) {
+    if (!name.endsWith('.partial') && !name.endsWith('.deleting')) continue;
     rmrf(path.join(cfg.paths.tmp, name));
     removed.push(name);
   }

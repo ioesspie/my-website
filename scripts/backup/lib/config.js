@@ -19,32 +19,37 @@ function parseEnvFile(text) {
     const m = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
     if (!m) continue;
     let value = m[2].trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
+    const quoted = value.match(/^"([^"]*)"(?:\s+#.*)?$/) || value.match(/^'([^']*)'(?:\s+#.*)?$/);
+    if (quoted) {
+      value = quoted[1];
     } else {
-      value = value.replace(/\s+#.*$/, '');
+      value = value.replace(/(?:^|\s+)#.*$/, '');
     }
     out[m[1]] = value;
   }
   return out;
 }
 
-/** Fill in allowed keys that are not already present in the real environment. */
-function loadEnvFiles(files, env = process.env) {
+/**
+ * Fill in allowed keys that were not already present in the real environment.
+ * Precedence matches systemd EnvironmentFile=: real environment > later file > earlier file > default.
+ */
+function loadEnvFiles(files, env = process.env, { required = false, inherited } = {}) {
+  const keep = inherited || new Set(Object.keys(env).filter((k) => env[k] !== undefined));
   for (const file of files) {
     let text;
     try {
       text = fs.readFileSync(file, 'utf8');
     } catch (e) {
-      if (e.code === 'ENOENT') continue;
-      log.warn(`Cannot read env file ${file} (${e.code}); using defaults for keys it would provide.`);
-      continue;
+      if (e.code === 'ENOENT' && !required) continue;
+      throw new Error(`Cannot read env file ${file} (${e.code}). Check that the file exists and is readable by this user.`);
     }
     const parsed = parseEnvFile(text);
     for (const [k, v] of Object.entries(parsed)) {
-      if (ENV_KEY_ALLOWED(k) && env[k] === undefined) env[k] = v;
+      if (ENV_KEY_ALLOWED(k) && !keep.has(k)) env[k] = v;
     }
   }
+  return keep;
 }
 
 function intEnv(env, key, def, min = 0) {
@@ -55,10 +60,11 @@ function intEnv(env, key, def, min = 0) {
 }
 
 function loadConfig(env = process.env) {
+  const resolveFromRepo = (p) => (path.isAbsolute(p) ? path.resolve(p) : path.resolve(REPO_ROOT, p));
   // Same defaults and same variable names as server/db.js and server/routes/upload.js
-  const dbPath = env.DB_PATH ? path.resolve(env.DB_PATH) : path.join(REPO_ROOT, 'data', 'portfolio.db');
-  const uploadsDir = env.UPLOADS_DIR ? path.resolve(env.UPLOADS_DIR) : path.join(REPO_ROOT, 'uploads');
-  const backupDir = path.resolve(env.BACKUP_DIR || '/var/backups/ioesspie');
+  const dbPath = env.DB_PATH ? resolveFromRepo(env.DB_PATH) : path.join(REPO_ROOT, 'data', 'portfolio.db');
+  const uploadsDir = env.UPLOADS_DIR ? resolveFromRepo(env.UPLOADS_DIR) : path.join(REPO_ROOT, 'uploads');
+  const backupDir = resolveFromRepo(env.BACKUP_DIR || '/var/backups/ioesspie');
 
   const required = (env.BACKUP_REQUIRED_DESTINATIONS === undefined ? 'oci' : env.BACKUP_REQUIRED_DESTINATIONS)
     .split(',').map((s) => s.trim()).filter((s) => s && s !== 'none');

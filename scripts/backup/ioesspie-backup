@@ -9,6 +9,6 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 NODE="${NODE:-node}"
 if [ "${1:-}" = "restore" ]; then
   shift
-  exec "$NODE" "$HERE/restore.js" --env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"
+  exec "$NODE" "$HERE/restore.js" --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"
 fi
-exec "$NODE" "$HERE/backup.js" --env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"
+exec "$NODE" "$HERE/backup.js" --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env "$@"

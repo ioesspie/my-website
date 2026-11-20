@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const fmt = require('./format');
 const { validateSet } = require('./validate');
@@ -29,7 +30,7 @@ async function extractSet(cfg, setDir, dest, { tmpBase } = {}) {
   }
   if (fs.existsSync(dest) && fs.readdirSync(dest).length > 0) throw new Error(`Refusing: --dest ${dest} already exists and is not empty.`);
 
-  const val = await validateSet(setDir, { deep: true, tmpBase: tmpBase || cfg.paths.tmp });
+  const val = await validateSet(setDir, { deep: true, tmpBase: tmpBase || os.tmpdir() });
   if (!val.valid) throw new Error(`Backup set is not valid, nothing restored: ${val.errors.join('; ')}`);
   const m = val.manifest;
 
@@ -62,8 +63,29 @@ async function extractSet(cfg, setDir, dest, { tmpBase } = {}) {
  * database has newer content or more rows than the backup.
  */
 function planRestore(cfg, setManifest) {
-  const live = inspectDatabase(cfg.dbPath);
   const b = setManifest.database;
+  let live;
+  let liveError = null;
+  try {
+    live = inspectDatabase(cfg.dbPath);
+  } catch (e) {
+    liveError = e && e.message ? e.message : String(e);
+  }
+  if (!live) {
+    const rows = Object.keys(b.tables).sort().map((t) => ({
+      table: t, backup: b.tables[t] ?? null, live: null, delta: null
+    }));
+    return {
+      backup_id: setManifest.backup_id,
+      backup_created_at_utc: setManifest.created_at_utc,
+      backup_latest_content: b.latest_content_timestamp,
+      live_latest_content: null,
+      live_integrity_ok: false,
+      live_error: liveError,
+      rows,
+      liveIsNewer: false
+    };
+  }
   const rows = [];
   let liveIsNewer = false;
   for (const t of [...new Set([...Object.keys(b.tables), ...live.tables])].sort()) {
@@ -80,6 +102,7 @@ function planRestore(cfg, setManifest) {
     backup_latest_content: b.latest_content_timestamp,
     live_latest_content: live.latestContentTimestamp,
     live_integrity_ok: live.integrityOk,
+    live_error: live.integrityOk ? null : `integrity_check: ${live.integrity.slice(0, 3).join('; ')}`,
     rows,
     liveIsNewer
   };

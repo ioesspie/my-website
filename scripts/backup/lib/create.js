@@ -41,7 +41,12 @@ function preflight(cfg) {
   }
   if (!upStat.isDirectory()) throw new Error(`Uploads path is not a directory: ${cfg.uploadsDir}`);
 
-  const walBytes = fs.existsSync(`${cfg.dbPath}-wal`) ? fs.statSync(`${cfg.dbPath}-wal`).size : 0;
+  let walBytes = 0;
+  try {
+    walBytes = fs.statSync(`${cfg.dbPath}-wal`).size;
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
   const dbBytes = dbStat.size + walBytes;
   const uploadBytes = treeBytes(cfg.uploadsDir);
   // snapshot + archive + a scratch extraction for verification, plus a safety margin
@@ -76,12 +81,19 @@ async function buildSet(cfg, id, partialDir, startedAt) {
     inventory = await scanUploads(cfg.uploadsDir, snapshotStartedMs);
     log.info(`Archiving uploads: ${inventory.files.length} file(s), ${inventory.directories.length} dir(s)` +
       (inventory.skipped.length ? `, ${inventory.skipped.length} skipped` : '') + '...');
-    await createArchive(cfg.uploadsDir, inventory, upOut, listFile);
-    const v = await verifyArchive(upOut, inventory, { deep: true, tmpBase: cfg.paths.tmp });
-    if (v.errors.length === 0) break;
-    fs.rmSync(upOut, { force: true });
-    if (attempt >= 3) throw new Error(`Uploads archive failed verification: ${v.errors.slice(0, 3).join('; ')}`);
-    log.warn(`Uploads archive verification failed (attempt ${attempt}): ${v.errors[0]}; retrying...`);
+    try {
+      await createArchive(cfg.uploadsDir, inventory, upOut, listFile);
+      const v = await verifyArchive(upOut, inventory, { deep: true, tmpBase: partialDir });
+      if (v.errors.length === 0) break;
+      throw new Error(`Uploads archive failed verification: ${v.errors.slice(0, 3).join('; ')}`);
+    } catch (e) {
+      fs.rmSync(upOut, { force: true });
+      if (attempt >= 3) {
+        if (/^Uploads archive failed verification:/.test(e.message)) throw e;
+        throw new Error(`Uploads archive failed (attempt ${attempt}): ${e.message}`);
+      }
+      log.warn(`Uploads archive failed (attempt ${attempt}): ${e.message}; retrying...`);
+    }
   }
 
   // 3. Referential check: anything the DB snapshot points at must be in the archive (or already absent on disk).
@@ -161,7 +173,7 @@ async function createBackup(cfg, { onCleanup } = {}) {
   const release = acquireLock(cfg.paths.lock); // throws LockError if another run is active
   const id = newBackupId();
   const partialDir = path.join(cfg.paths.tmp, `${id}.partial`);
-  const cleanup = () => { rmrf(partialDir); release(); };
+  const cleanup = () => { try { rmrf(partialDir); } finally { release(); } };
   if (onCleanup) onCleanup(cleanup);
   try {
     const stale = store.cleanTmp(cfg);

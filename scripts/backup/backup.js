@@ -13,11 +13,13 @@
  *   mark-transferred <id> --destination NAME --checksums-sha256 HEX [--remote-ref TEXT]       [Task 2 interface]
  *   prune [--dry-run]            Apply server-side staging retention.
  *
- * Options: --env-from FILE (repeatable; only DB_PATH, UPLOADS_DIR and BACKUP_* keys are read)
+ * Options: --env-from FILE (optional; repeatable)  --require-env-from FILE (must exist/be readable; repeatable)
+ *          Only DB_PATH, UPLOADS_DIR and BACKUP_* keys are read.
  * Exit codes: 0 ok, 1 failure/invalid, 2 usage, 75 another run is active (nothing changed).
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { parseArgs } = require('node:util');
 const log = require('./lib/log');
@@ -52,7 +54,8 @@ ioesspie backup tool.  Commands:
   mark-transferred <id> --destination NAME --checksums-sha256 HEX [--remote-ref TEXT]       [Task 2 interface]
   prune [--dry-run]            Apply server-side staging retention.
 
-Options: --env-from FILE (repeatable; only DB_PATH, UPLOADS_DIR and BACKUP_* keys are read)
+Options: --env-from FILE (optional; repeatable)  --require-env-from FILE (required; repeatable)
+         Only DB_PATH, UPLOADS_DIR and BACKUP_* keys are read.
 Exit codes: 0 ok, 1 failure/invalid, 2 usage, 75 another run is active (nothing changed).
 `;
 
@@ -66,6 +69,7 @@ async function main(argv) {
     allowPositionals: true,
     options: {
       'env-from': { type: 'string', multiple: true },
+      'require-env-from': { type: 'string', multiple: true },
       json: { type: 'boolean' }, deep: { type: 'boolean' }, all: { type: 'boolean' }, latest: { type: 'boolean' },
       'dry-run': { type: 'boolean' }, destination: { type: 'string' }, 'checksums-sha256': { type: 'string' },
       'remote-ref': { type: 'string' }, help: { type: 'boolean', short: 'h' }
@@ -76,7 +80,8 @@ async function main(argv) {
     console.log(USAGE);
     return command ? 0 : 2;
   }
-  loadEnvFiles(values['env-from'] || []);
+  const inherited = loadEnvFiles(values['require-env-from'] || [], process.env, { required: true });
+  loadEnvFiles(values['env-from'] || [], process.env, { required: false, inherited });
   const cfg = loadConfig();
 
   switch (command) {
@@ -97,7 +102,7 @@ async function main(argv) {
       else throw new UsageError('validate needs <id|path>, --latest or --all');
       let bad = 0;
       for (const t of targets) {
-        const r = await validateSet(t, { deep: Boolean(values.deep), tmpBase: cfg.paths.tmp });
+        const r = await validateSet(t, { deep: Boolean(values.deep), tmpBase: os.tmpdir() });
         for (const w of r.warnings) log.warn(`${r.id}: ${w}`);
         if (r.valid) {
           const m = r.manifest;
@@ -142,6 +147,9 @@ async function main(argv) {
       else if (ageH > cfg.maxAgeHours) problems.push(`last successful backup is ${ageH.toFixed(1)} h old (limit ${cfg.maxAgeHours} h)`);
       if (st.last_run && st.last_run.result === 'failure') problems.push(`last run FAILED: ${st.last_run.error}`);
       if (free < cfg.minFreeBytes) problems.push(`free disk space ${fmtBytes(free)} is below the ${fmtBytes(cfg.minFreeBytes)} reserve`);
+      if (cfg.requiredDestinations.length && pending > cfg.pendingWarnCount) {
+        problems.push(`${pending} backup sets are waiting for external verification (limit ${cfg.pendingWarnCount})`);
+      }
       const summary = { backup_dir: cfg.backupDir, db_path: cfg.dbPath, uploads_dir: cfg.uploadsDir, required_destinations: cfg.requiredDestinations,
         valid_sets_staged: sets.length, sets_waiting_for_external_verification: pending, last_run: st.last_run || null, last_success: st.last_success || null,
         hours_since_last_success: ageH === null ? null : Number(ageH.toFixed(1)), free_bytes: free, failure_records: failedRecords, quarantined_sets: quarantined, leftover_tmp_items: partials, healthy: problems.length === 0, problems };
