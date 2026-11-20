@@ -2,20 +2,22 @@
 
 This document explains the intended Oracle Cloud Infrastructure (OCI) hosting architecture, filesystem layout, systemd services, security model, networking, and operational/recovery procedures for the Ioesspie portfolio website.
 
-> **Verification boundary:** The live production Oracle VM has **not** been inspected or modified from this repository. The `deploy/` templates, `systemd` units, timer, and Polkit rule were verified on a separate **UTM Ubuntu 26.04 ARM64** virtual machine (Node.js 22.22.1, systemd 259) on the owner's MacBook — **not** the live Oracle VM. Do not assume any production setting below is already active on Oracle until verified directly on the server.
+> **Verification boundary:** Key live production Oracle VM facts below (OS, Node.js, systemd, tar, disk, `ioesspie` user, `ioesspie.service`, `/etc/ioesspie/portfolio.env`, Nginx/SSL, and absence of `oci` CLI) were **verified via read-only SSH** on the live Oracle VM. However, **Task 1 and Task 2 backup units, timers, Polkit rules, and Nginx `/api/admin/backup` timeout config are implemented in Git (`development`) and NOT yet deployed to Oracle**. Earlier Task 1 unit/Polkit integration tests were also verified on a separate UTM Ubuntu 26.04 ARM64 VM (Node.js 22.22.1, systemd 259).
 
 ---
 
 ## 1. Oracle Cloud VM Overview
 
-| Attribute | Value / Intention | Status |
+| Attribute | Value / Observation | Status |
 |---|---|---|
-| **Provider** | Oracle Cloud Infrastructure (OCI) | Intended |
-| **Compute Shape** | `VM.Standard.A1.Flex` (ARM64 / AArch64) | Intended |
-| **Resources** | 2 OCPUs, 12 GB RAM | Intended |
-| **Operating System** | Ubuntu 24.04 Minimal ARM64 | Intended (originally selected) |
-| **Networking** | Public subnet, Internet Gateway, Public IP | Intended |
-| **Domain** | `iancujelea.com` | Intended |
+| **Provider** | Oracle Cloud Infrastructure (OCI) | Verified (live) |
+| **Architecture / Shape** | `aarch64` (ARM64) — `VM.Standard.A1.Flex` (2 OCPUs, 12 GB RAM) | Architecture verified; shape intended |
+| **Operating System** | Ubuntu 24.04.5 LTS (`aarch64`) | Verified (read-only SSH) |
+| **Runtime & Core Tools** | `/usr/bin/node` v22.23.4, `systemd 255`, `GNU tar 1.35` | Verified (read-only SSH) |
+| **Timezone** | `Etc/UTC` | Verified (read-only SSH) |
+| **Disk & Live Data** | 45G total (~42G free); live uploads ~15M; live DB in WAL mode | Verified (read-only SSH) |
+| **OCI CLI (`oci`)** | Not installed (pure Node.js client in `scripts/backup/lib/oci.js` used instead) | Verified (read-only SSH) |
+| **Domain** | `iancujelea.com` | Verified (Nginx live) |
 | **Dev/Test VM (for comparison)** | UTM Ubuntu 26.04 ARM64, Node.js 22.22.1, systemd 259 | Verified during Task 1 dev |
 
 *(No OCIDs, IP addresses, hostnames, or SSH credentials are stored or invented in this repository.)*
@@ -45,9 +47,10 @@ Layout expected by [`deploy/systemd/ioesspie.service`](../../deploy/systemd/ioes
 
 ## 3. Application Runtime
 
-- **Runtime:** Node.js `>=20` (22 LTS recommended; `/usr/bin/node` in unit templates).
-- **Process:** `server/index.js` running Express + `better-sqlite3` (SQLite WAL mode) + `express-session` (`SQLiteSessionStore`).
-- **Service user:** Unprivileged system account `ioesspie` (`--no-create-home --shell /usr/sbin/nologin`), never `root`.
+- **Runtime:** `/usr/bin/node` v22.23.4 on Ubuntu 24.04.5 LTS (`aarch64`), `systemd 255`, `GNU tar 1.35`, timezone `Etc/UTC` (verified via read-only SSH).
+- **Process:** `server/index.js` running Express + `better-sqlite3` (SQLite WAL mode, verified live) + `express-session` (`SQLiteSessionStore`).
+- **Service user:** Unprivileged system account `ioesspie` (`uid=107`, verified live; `--no-create-home --shell /usr/sbin/nologin`), never `root`.
+- **Service status:** `ioesspie.service` is active on Oracle; `/etc/ioesspie/portfolio.env` (`0640 root:ioesspie`) already sets `DB_PATH=/var/lib/ioesspie/portfolio.db` and `UPLOADS_DIR=/var/lib/ioesspie/uploads` (verified via read-only SSH).
 - **Working directory:** `/var/www/ioesspie/app`.
 - **Listening address:** `HOST=127.0.0.1`, `PORT=3000` (loopback only, behind Nginx).
 - **Environment loading:** `ioesspie.service` loads `/etc/ioesspie/portfolio.env` via `EnvironmentFile=`. *(Note: CLI maintenance scripts `server/seed.js`, `server/importDefaults.js`, and `server/setPassword.js` load `<project>/.env` by default; on Oracle, pass `DB_PATH=/var/lib/ioesspie/portfolio.db` explicitly when running them.)*
@@ -57,23 +60,28 @@ Layout expected by [`deploy/systemd/ioesspie.service`](../../deploy/systemd/ioes
 
 ## 4. Systemd Architecture
 
-Unit templates live in `deploy/systemd/` and are **not active on Oracle until manually installed**.
+Backup and transfer unit templates live in `deploy/systemd/` (branch `development`) and are **not yet deployed on Oracle** until manually installed. (`ioesspie.service` itself is live and active.)
 
 ### `ioesspie.service` ([template](../../deploy/systemd/ioesspie.service))
-- Runs the Express web app (`Type=simple`) as `ioesspie:ioesspie`.
+- Runs the Express web app (`Type=simple`) as `ioesspie:ioesspie` (**active** on Oracle; updated template with D-Bus/Polkit/backup-isolation directives pending deployment).
 - `After=network.target local-fs.target dbus.service polkit.service` (D-Bus + Polkit needed for dashboard-triggered backups).
 - `ReadWritePaths=/var/lib/ioesspie`, `InaccessiblePaths=-/var/backups/ioesspie`.
 
-### `ioesspie-backup.service` ([template](../../deploy/systemd/ioesspie-backup.service))
+### `ioesspie-backup.service` ([template](../../deploy/systemd/ioesspie-backup.service)) — *not yet deployed*
 - `Type=oneshot` running `scripts/backup/backup.js --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env create`.
 - Deliberately **not** tied to `ioesspie.service` (backups must still work if the web app is down, and backups never stop/restart the web app).
 - Resource limits: `Nice=19`, `IOSchedulingClass=idle`, `CPUQuota=50%`, `MemoryHigh=384M`, `MemoryMax=512M`, `TimeoutStartSec=1h`.
 - `ReadWritePaths=/var/backups/ioesspie /var/lib/ioesspie` (DB dir needs write access for SQLite `-shm` even on a read-only connection) and `ReadOnlyPaths=/var/lib/ioesspie/uploads`.
 - `backup.js` reads **only** `DB_PATH`, `UPLOADS_DIR`, and `BACKUP_*` from the env files; app secrets never enter its environment.
 
-### `ioesspie-backup.timer` ([template](../../deploy/systemd/ioesspie-backup.timer))
-- Triggers `ioesspie-backup.service` daily at `03:00` server-local time (`OnCalendar=*-*-* 03:00:00`; Oracle images are typically UTC).
+### `ioesspie-backup.timer` ([template](../../deploy/systemd/ioesspie-backup.timer)) — *not yet deployed*
+- Triggers `ioesspie-backup.service` daily at `03:00` UTC (`OnCalendar=*-*-* 03:00:00`; server timezone verified as `Etc/UTC`).
 - `Persistent=true` (catches up missed runs after downtime), `RandomizedDelaySec=300` (5-minute jitter), `AccuracySec=1min`.
+
+### `ioesspie-backup-transfer.service` & `ioesspie-backup-transfer.timer` ([service](../../deploy/systemd/ioesspie-backup-transfer.service) · [timer](../../deploy/systemd/ioesspie-backup-transfer.timer)) — *not yet deployed*
+- `Type=oneshot` running `scripts/backup/transfer-oci.js` as `ioesspie:ioesspie` with `--require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env --require-env-from /etc/ioesspie/oci-transfer.env`.
+- Uses pure Node.js OCI Instance Principal authentication (`scripts/backup/lib/oci.js`); does not require the `oci` CLI (verified not installed on Oracle).
+- Timer runs at `03:20`, `09:20`, `15:20`, `21:20` UTC (`Persistent=true`, `RandomizedDelaySec=120`) to upload after daily backups and retry failed transfers independently.
 
 ---
 
@@ -92,14 +100,13 @@ Unit templates live in `deploy/systemd/` and are **not active on Oracle until ma
 
 ## 6. Nginx & Networking
 
-**Intended traffic flow:** `Internet → Cloudflare (DNS / Proxy / HTTPS) → Oracle Public IP → Nginx → 127.0.0.1:3000 (Express)`
+**Live traffic flow:** `Internet → Cloudflare (DNS / Proxy / HTTPS) → Oracle Public IP → Nginx → 127.0.0.1:3000 (Express)`
 
 - **Node.js binding:** `HOST=127.0.0.1`, `PORT=3000`, `NODE_ENV=production` (enables `app.set('trust proxy', 1)` and `Secure` cookies).
-- **Nginx requirements (intended, not yet verified on live Oracle VM):**
-  - Reverse proxy to `http://127.0.0.1:3000` with `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`.
-  - `client_max_body_size` ≥ `25M` (to accommodate 20 MB audio uploads + multipart overhead).
-  - `proxy_read_timeout 900s` and `proxy_send_timeout 900s` on `location = /api/admin/backup` to match Express's 15-minute backup trigger timeout (documented in [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) section 8A; not yet verified in live production).
-  - HTTP → HTTPS redirect / TLS termination (alongside Cloudflare Full/Strict SSL).
+- **Nginx configuration (verified via read-only SSH):**
+  - Live on `iancujelea.com` with Cloudflare Origin SSL (`/etc/ssl/cloudflare/iancujelea.pem`) and `client_max_body_size 25M` (accommodates 20 MB audio uploads + multipart overhead).
+  - Reverse proxies to `http://127.0.0.1:3000` with `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`.
+  - **Pending update:** Still needs `proxy_read_timeout 900s` and `proxy_send_timeout 900s` on `location = /api/admin/backup` to match Express's 15-minute backup trigger timeout (documented in [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) section 8A).
 - **Firewall:** Only SSH (22) and HTTP/HTTPS (80/443) exposed publicly; port 3000 stays bound to loopback.
 
 ---
@@ -118,13 +125,9 @@ Unit templates live in `deploy/systemd/` and are **not active on Oracle until ma
 
 ## 8. Backup & Disaster-Recovery Architecture
 
-- **Implemented (Task 1 — Local Server Staging):**
-  - SQLite Online Backup API (`db.backup()`, read-only, WAL-safe), `uploads.tar.gz` with `mtime` cutoff, `manifest.json` (v1), `SHA256SUMS`, `--deep` validation, atomic `backup.lock`, staging retention, `restore.js` (`extract` & `plan`), systemd timer, and Admin dashboard trigger.
-  - See [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) and [`../progress/task-1-server-backups.md`](../progress/task-1-server-backups.md).
-- **Planned (Task 2 — Off-Site Three-Location Strategy, NOT yet implemented):**
-  - Oracle VM → OCI Object Storage upload + verification (`BACKUP_REQUIRED_DESTINATIONS=oci`, `BACKUP_LOCAL_KEEP=2`).
-  - Periodic OCI → Personal MacBook pull via `launchd` (5 valid sets per remote destination).
-  - See [`../plans/task-2-offsite-backups.md`](../plans/task-2-offsite-backups.md).
+- **Implemented in Git (`development`), NOT yet deployed to Oracle:**
+  - **Task 1 (Local Server Staging):** SQLite Online Backup API (`db.backup()`, read-only, WAL-safe), `uploads.tar.gz` with `mtime` cutoff, `manifest.json` (v1), `SHA256SUMS`, `--deep` validation, atomic `backup.lock`, staging retention, `restore.js` (`extract` & `plan`), systemd timer, and Admin dashboard trigger. See [`../progress/task-1-server-backups.md`](../progress/task-1-server-backups.md).
+  - **Task 2 (Off-Site Three-Location Strategy — OCI Object Storage & MacBook):** Pure Node.js OCI client (`scripts/backup/lib/oci.js`, no `oci` CLI needed), Oracle VM → OCI uploader (`scripts/backup/transfer-oci.js` + `ioesspie-backup-transfer.{service,timer}`), read-only OCI → MacBook puller (`scripts/backup/pull-macbook.js` + `deploy/launchd/com.ioesspie.backup-pull.plist`), 5-set retention per remote destination, and Recovery A / Recovery B runbooks. See [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §14 and [`../progress/task-2-offsite-backups.md`](../progress/task-2-offsite-backups.md).
 
 ---
 
@@ -173,4 +176,4 @@ ss -tlnp | grep -E ':(80|443|3000)\b'
 | **Lost uploads** | Restore `uploads.tar.gz` from matching backup ID (§11.3) | Yes (from local `sets/`) |
 | **Disk exhaustion** | Backup disk guard refuses new runs without deleting existing sets; inspect `du -sh /var/backups/ioesspie/*` | Yes |
 | **Failed backup run** | Logged to `journald` and `failed/*.json`; existing valid sets untouched | Yes |
-| **Total loss of Oracle VM** | Provision replacement VM, restore from **OCI Object Storage** (Recovery A) or **MacBook** (Recovery B) | **No — requires Task 2** |
+| **Total loss of Oracle VM** | Provision replacement VM, restore from **OCI Object Storage** (Recovery A) or **MacBook** (Recovery B) per [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §14.4 | Implemented in Git (pending OCI setup & deployment) |

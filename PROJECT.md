@@ -52,16 +52,21 @@ This document is the authoritative source of truth for the Ioesspie portfolio we
 │   │   └── backup.js           # /api/admin/backup (status, csrf, POST trigger)
 │   └── default-content/        # Git-tracked JSON defaults for importDefaults.js
 ├── migrations/                 # Append-only numbered SQL migrations (001–005)
-├── scripts/backup/             # Task 1 backup & restore CLI tooling
+├── scripts/backup/             # Task 1 & Task 2 backup, off-site sync & restore CLI tooling
 │   ├── backup.js               # Main CLI: create, validate, list, status, pending, path, mark-transferred, prune
+│   ├── transfer-oci.js         # Task 2A: Oracle VM -> OCI Object Storage uploader, verifier & cloud retention
+│   ├── pull-macbook.js         # Task 2B: Read-only OCI -> MacBook sync, --deep validation & local retention
 │   ├── restore.js              # Safe restore helper: extract, plan (never overwrites live data)
 │   ├── local.js                # Guarded macOS/dev launcher reading .env.backup.local
 │   ├── ioesspie-backup         # Production shell wrapper (--require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env)
-│   ├── lib/                    # Modular backup internals (config, create, validate, sqlite, uploads, store, lock, prune, restore, fsutil, format, log)
-│   └── test/backup.test.js     # Backup & restore test suite (temp dirs only)
-├── deploy/                     # Production templates (manual install on Oracle VM)
-│   ├── backup.env.example      # Non-secret backup config template
-│   ├── systemd/                # ioesspie.service, ioesspie-backup.service, ioesspie-backup.timer
+│   ├── lib/                    # Modular backup & OCI internals (config, create, validate, sqlite, uploads, store, lock, prune, restore, fsutil, format, log, oci)
+│   └── test/                   # Offline temp/mock test suites (backup.test.js, transfer.test.js, pull-macbook.test.js)
+├── deploy/                     # Production & MacBook templates (manual install)
+│   ├── backup.env.example      # Non-secret local staging backup config template
+│   ├── oci-transfer.env.example # Non-secret Oracle -> OCI transfer config template
+│   ├── macbook-pull.env.example # Placeholder MacBook read-only OCI pull config template
+│   ├── systemd/                # ioesspie.service, ioesspie-backup.{service,timer}, ioesspie-backup-transfer.{service,timer}
+│   ├── launchd/                # com.ioesspie.backup-pull.plist (macOS LaunchAgent)
 │   └── polkit/                 # 50-ioesspie-backup.rules (allows ioesspie user to start backup unit)
 ├── docs/                       # Detailed operational guides, plans, and progress logs
 │   ├── BACKUP_GUIDE.md         # Comprehensive Task 1 backup & recovery manual
@@ -182,9 +187,9 @@ All `/api/*` responses include `Cache-Control: no-store`. All `/api/admin/*` rou
 
 ---
 
-## 8. Backup Architecture (Task 1 Implemented vs. Task 2 Planned)
+## 8. Backup Architecture (Task 1 & Task 2 Implemented in Repo)
 
-Full operational details live in [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md).
+Full operational details and disaster recovery runbooks live in [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md). *(Both Task 1 and Task 2 are implemented and tested in Git; manual OCI Console setup, Oracle VM deployment, and MacBook `launchd` installation remain manual operator steps.)*
 
 ### Implemented (Task 1 — Server-Side & Local Foundation)
 - **Creation (`scripts/backup/backup.js create`):**
@@ -196,16 +201,23 @@ Full operational details live in [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md).
   6. Runs full validation (including deep archive extraction to scratch dir and dangling DB reference check) before atomically renaming `tmp/<ID>.partial` to `sets/<ID>/`.
 - **Validation & Restoration (`restore.js`):**
   - `backup.js validate <id|path>|--all|--latest [--deep]` verifies exact 4-file structure, checksums, SQLite `integrity_check`, schema fingerprint, row counts, and (with `--deep`) full extraction hash verification.
-  - `restore.js extract <id> --dest <dir>` restores and verifies into an empty isolated directory (never touches live data).
-  - `restore.js plan <id>` compares backup vs. live DB row counts and timestamps (exit `3` if live DB is newer).
-- **Retention & Locking:** `prune` keeps the newest `BACKUP_LOCAL_KEEP` (default `2`, `7` in `deploy/backup.env.example`) valid sets and deletes older sets only if every destination in `BACKUP_REQUIRED_DESTINATIONS` (default `oci`; `none` in `deploy/backup.env.example` until Task 2) has a verified marker in `state/<id>.<dest>.json`.
+  - `restore.js extract <id|path> --dest <dir>` restores and verifies into an empty isolated directory (never touches live data).
+  - `restore.js plan <id|path>` compares backup vs. live DB row counts and timestamps (exit `3` if live DB is newer).
+- **Retention & Locking:** `prune` keeps the newest `BACKUP_LOCAL_KEEP` (default `2`, `7` in `deploy/backup.env.example`) valid sets and deletes older sets only if every destination in `BACKUP_REQUIRED_DESTINATIONS` (default `oci`; `none` in `deploy/backup.env.example` until OCI transfer is enabled) has a verified marker in `state/<id>.<dest>.json`.
 - **Integration:**
   - `deploy/systemd/ioesspie-backup.timer` (daily `03:00` + `Persistent=true`) → `ioesspie-backup.service`.
   - Admin dashboard button (`ADMIN_BACKUP_MODE=systemd|local`) via `POST /api/admin/backup` (`server/backupTrigger.js`, `deploy/polkit/50-ioesspie-backup.rules`).
   - Local macOS wrapper: `npm run backup*` → `scripts/backup/local.js` (requires `.env.backup.local`, refuses production paths).
 
-### Planned (Task 2 — Not Yet Implemented)
-- Off-site transfer from Oracle VM staging (`sets/`) to **OCI Object Storage** and periodic pull to **MacBook**, using Task 1's `pending`, `path`, and `mark-transferred` CLI interface, with remote retention of 5 valid sets per destination. See [`docs/plans/task-2-offsite-backups.md`](docs/plans/task-2-offsite-backups.md).
+### Implemented (Task 2 — Off-Site Backups: OCI Object Storage & MacBook)
+- **Zero-dependency OCI client (`scripts/backup/lib/oci.js`):** Pure Node.js OCI Object Storage v2 client supporting `instance_principal` (IMDSv2 + X509 Federation RPST) and `api_key` HTTP Signature v1 (`rsa-sha256`), Content-MD5 / `x-content-sha256`, exponential backoff retries, pagination, and secret redaction. No `oci` CLI required.
+- **Task 2A — Oracle VM → OCI Upload (`scripts/backup/transfer-oci.js`):**
+  - Acquires `transfer-oci.lock` (exit `75` if busy), discovers pending valid local sets, uploads in strict order (`uploads.tar.gz` → `portfolio.db` → `manifest.json` → `SHA256SUMS` last), reads back `SHA256SUMS` + verifies `HEAD` size/Content-MD5 for all 4 objects, writes `state/<id>.oci.json` under `backup.lock` (with bounded retries on lock contention), and enforces OCI cloud retention (`OCI_KEEP_SETS=5`, plus abandoned incomplete prefix cleanup after `OCI_INCOMPLETE_MAX_AGE_HOURS=24`) only when all uploads succeed.
+  - Systemd templates: `deploy/systemd/ioesspie-backup-transfer.{service,timer}` (`03:20`, `09:20`, `15:20`, `21:20` UTC) and `deploy/oci-transfer.env.example`.
+- **Task 2B — OCI → MacBook Pull (`scripts/backup/pull-macbook.js`):**
+  - Strictly **read-only** against OCI (`OCI_AUTH_MODE=api_key`, never calls `putObject`/`deleteObject`). Enforces explicit absolute `MACBOOK_BACKUP_DIR` outside the repo and production paths, restrictive permissions (`0700`/`0600`), `pull-macbook.lock` (exit `75`), free-space check (`MACBOOK_BACKUP_MIN_FREE_MB=1024`), atomic `tmp/<id>.partial` download + `validateSet(..., { deep: true })` → `sets/<id>`, and local retention (`MACBOOK_KEEP_SETS=5`, only when no download failed).
+  - macOS templates: `deploy/macbook-pull.env.example` and `deploy/launchd/com.ioesspie.backup-pull.plist` (daily + `RunAtLoad=true`).
+  - See [`docs/progress/task-2-offsite-backups.md`](docs/progress/task-2-offsite-backups.md) and [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md) §14.
 
 ---
 
@@ -225,7 +237,7 @@ For full Oracle Cloud VM, systemd, Nginx, Polkit, DNS, and recovery documentatio
   - Nginx requires `proxy_read_timeout 900s` / `proxy_send_timeout 900s` on `location = /api/admin/backup` to match Express's 15-minute runner timeout.
   - `deploy/polkit/50-ioesspie-backup.rules` (mode `0644`) grants `ioesspie` permission to `start` `ioesspie-backup.service` over D-Bus.
 
-> **Verification boundary:** The systemd units, timer, and Polkit rule were verified on an Ubuntu 26.04 ARM64 test VM; **the live production Oracle VM itself has not been inspected or modified from this repository**.
+> **Verification boundary:** Key live Oracle VM facts (Ubuntu 24.04.5 LTS `aarch64`, Node.js v22.23.4, `systemd 255`, `GNU tar 1.35`, `Etc/UTC`, `ioesspie` `uid=107`, active `ioesspie.service`, Nginx with Cloudflare Origin SSL) were verified via read-only SSH (see [`docs/infrastructure/ORACLE_SERVER.md`](docs/infrastructure/ORACLE_SERVER.md)). **Task 1 & Task 2 backup units, Polkit rule, and Nginx `/api/admin/backup` timeout config are implemented in Git (`development`) and not yet deployed to Oracle.**
 
 ---
 
@@ -241,8 +253,9 @@ For full Oracle Cloud VM, systemd, Nginx, Polkit, DNS, and recovery documentatio
   - `npm run import-defaults` — Idempotently import `server/default-content/*.json`.
   - `npm run set-password -- <user> <pass>` — Update/create admin password (min 10 chars) and clear all sessions.
   - `npm test` — Run API integration tests (`server/test.js`, temp DB/uploads).
-  - `npm run test:backup` — Run backup & route tests (`scripts/backup/test/backup.test.js` + `server/backup-route.test.js`, temp dirs).
+  - `npm run test:backup` — Run backup, OCI transfer, MacBook pull & route tests (`scripts/backup/test/{backup,transfer,pull-macbook}.test.js` + `server/backup-route.test.js`, temp dirs & in-process mock HTTP).
   - `npm run backup` / `backup:list` / `backup:status` / `backup:validate` — Local macOS backup commands (requires `.env.backup.local`).
+  - `npm run backup:pull` / `backup:pull:status` — MacBook read-only pull from OCI Object Storage (requires `~/.config/ioesspie/macbook-pull.env` or `MACBOOK_PULL_ENV`).
 
 ---
 

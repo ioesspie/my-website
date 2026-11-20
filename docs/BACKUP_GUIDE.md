@@ -1,12 +1,11 @@
-# Backup & Recovery Guide (server-side foundation, "Task 1")
+# Backup & Recovery Guide (Task 1 & Task 2)
 
-This guide covers creating, validating, inspecting and restoring backups **on the Oracle server**, plus running the same tool on your Mac for local testing ([section 2B](#2b-local-macos-development)).
-Copying backups to OCI Object Storage and to your MacBook is "Task 2". **It is not implemented in this repository yet** (see [section 14](#14-interface-for-task-2)), so today every backup is a *local* backup only (see [section 5](#5-retention)).
+This guide covers creating, validating, inspecting and restoring backups **on the Oracle server** (Task 1), running the same tool on your Mac for local testing ([section 2B](#2b-local-macos-development)), and replicating verified backups off-site to **OCI Object Storage** and your **MacBook** (Task 2, [section 14](#14-task-2-off-site-backups-oci--macbook)).
 
-> **Two kinds of steps.** Everything in Git (scripts, unit files, this guide) is **A – local project changes**.
-> Nothing in Git is active on the server until **you** run the **B – manual commands on Oracle** below.
+> **Two kinds of steps.** Everything in Git (scripts, unit files, `launchd` plist, this guide) is **A – local project changes**.
+> Nothing in Git is active on Oracle, OCI, or your MacBook until **you** run the **B – manual installation commands** below.
 
-Contents: [1 Architecture](#1-architecture) · [2 Locations](#2-directory-locations) · [2A Variables](#2a-environment-variables) · [2B Local macOS](#2b-local-macos-development) · [2C Production config](#2c-production-configuration) · [3 Installing](#3-installing-on-oracle-manual) · [4 Scheduling](#4-scheduling) · [5 Retention](#5-retention) · [6 Validation](#6-validation) · [7 Status](#7-inspect-status) · [8 Manual backup](#8-trigger-a-manual-backup) (incl. [8A dashboard button](#8a-backup-button-in-the-admin-dashboard)) · [9 Logs](#9-logs) · [10 Disk](#10-disk-space) · [11 Restore](#11-restoring) · [12 Failures](#12-handling-failures) · [13 WAL](#13-sqlite-wal-considerations) · [14 Task 2](#14-interface-for-task-2)
+Contents: [1 Architecture](#1-architecture) · [2 Locations](#2-directory-locations) · [2A Variables](#2a-environment-variables) · [2B Local macOS](#2b-local-macos-development) · [2C Production config](#2c-production-configuration) · [3 Installing](#3-installing-on-oracle-manual) · [4 Scheduling](#4-scheduling) · [5 Retention](#5-retention) · [6 Validation](#6-validation) · [7 Status](#7-inspect-status) · [8 Manual backup](#8-trigger-a-manual-backup) (incl. [8A dashboard button](#8a-backup-button-in-the-admin-dashboard)) · [9 Logs](#9-logs) · [10 Disk](#10-disk-space) · [11 Restore](#11-restoring) · [12 Failures](#12-handling-failures) · [13 WAL](#13-sqlite-wal-considerations) · [14 Task 2 Off-Site & Disaster Recovery](#14-task-2-off-site-backups-oci--macbook)
 
 ---
 
@@ -595,47 +594,191 @@ Every failed backup run inside `createBackup()` leaves a small record in `failed
 * The backup opens the live database read-only, so it never checkpoints, truncates or resets the WAL. It does need write access to the database *directory* because SQLite must open the `-shm` file; the unit grants exactly that and nothing else.
 * Offline copies are safe only if the app is stopped first (clean shutdown checkpoints the WAL) – and even then use the tool.
 
-## 14. Interface for Task 2
+## 14. Task 2: Off-Site Backups (OCI & MacBook)
 
-Task 2 (copying to OCI and the MacBook) **does not exist in this repository yet**; nothing calls the commands below. Task 2 must **reuse** the set format and CLI below and must not invent another format.
+Task 2 is implemented in Git using a zero-dependency pure Node.js OCI Object Storage client (`scripts/backup/lib/oci.js`) — the `oci` CLI is **not** required on either Oracle or macOS:
 
-**Sets to transfer:** `sudo -u ioesspie "$BK" pending --destination oci [--json]` – valid sets not yet verified at that destination, oldest first (`--json` gives `id`, `dir`, `created_at_utc`). Destination names: `[a-z0-9_-]{1,32}`, use `oci` (and e.g. `macbook` if tracked on the server).
-**Locate a set:** `"$BK" path <id>` → `/var/backups/ioesspie/sets/<id>`.
+* **Task 2A (`scripts/backup/transfer-oci.js`):** Uploads pending valid sets from `/var/backups/ioesspie/sets/` to OCI Object Storage (`<OCI_PREFIX>/<backup_id>/`) in strict order (`uploads.tar.gz` → `portfolio.db` → `manifest.json` → `SHA256SUMS` last), reads back `SHA256SUMS` + verifies `HEAD` size/Content-MD5 for all 4 objects, records `state/<id>.oci.json`, and enforces cloud retention (`OCI_KEEP_SETS=5`).
+* **Task 2B (`scripts/backup/pull-macbook.js`):** Strictly **read-only** against OCI (`OCI_AUTH_MODE=api_key`, never calls `PUT`/`DELETE`). Lists complete remote sets, downloads missing sets into `tmp/<id>.partial/`, runs `validateSet(..., { deep: true })`, atomically renames to `sets/<id>/`, and enforces MacBook retention (`MACBOOK_KEEP_SETS=5`).
 
-**Recommended transfer procedure (per set):**
+### 14.1 Manual OCI Console setup
 
-1. Upload the files of the set directory under one object prefix `<id>/`: `uploads.tar.gz`, `portfolio.db`, then **`manifest.json` and `SHA256SUMS` last** (their presence means the upload finished).
-2. Read back `<id>/SHA256SUMS` from OCI, compute its SHA-256 (`sha256sum`), and verify the remote objects' sizes/checksums against it.
-3. Only then record it: `"$BK" mark-transferred <id> --destination oci --checksums-sha256 <sha256 of the SHA256SUMS you read back> [--remote-ref <bucket/prefix>]`. The command refuses (exit 1) if the digest does not equal the local set's, so a marker always proves a byte-identical remote copy.
-4. A successful `create` (or `prune`) then removes older staged sets that are verified everywhere required. Never delete staged sets from Task 2 yourself.
+Perform these steps once in the OCI Console (no credentials or OCIDs are ever committed to Git):
 
-**Verify a downloaded/remote copy independently** (e.g. on the MacBook, before trusting it): put the four files in a folder named like the ID and run
-`node scripts/backup/backup.js validate /path/to/<id> --deep` (needs `npm install`; the tool works on any set directory) and
-`node scripts/backup/restore.js extract /path/to/<id> --dest <empty dir>` for a full restore test.
+1. **Create a private Object Storage bucket:**
+   * **Storage → Object Storage → Buckets → Create Bucket** (Standard tier, **Private** visibility, default OCI server-side encryption enabled).
+   * Note your **Region** (e.g. `eu-frankfurt-1`), **Namespace**, and **Bucket Name**.
+2. **Oracle VM authentication (Instance Principal — recommended, zero static keys on disk):**
+   * Create a **Dynamic Group** (e.g. `ioesspie-vm-dg`) with matching rule:
+     ```text
+     instance.id = '<your-oracle-vm-instance-ocid>'
+     ```
+   * Create an **IAM Policy** in the compartment containing the bucket:
+     ```text
+     Allow dynamic-group ioesspie-vm-dg to manage objects in compartment <compartment> where all {target.bucket.name='<your-bucket>', any {request.permission='OBJECT_CREATE', request.permission='OBJECT_READ', request.permission='OBJECT_INSPECT', request.permission='OBJECT_DELETE', request.permission='OBJECT_OVERWRITE'}}
+     ```
+3. **MacBook authentication (read-only IAM user + API key):**
+   * Create a dedicated IAM user (e.g. `ioesspie-backup-readonly`) and group (e.g. `ioesspie-backup-readers`).
+   * Create an **IAM Policy** granting **read-only** access strictly to the backup bucket:
+     ```text
+     Allow group ioesspie-backup-readers to read objects in compartment <compartment> where all {target.bucket.name='<your-bucket>', any {request.permission='OBJECT_INSPECT', request.permission='OBJECT_READ'}}
+     ```
+   * Generate an **API Key** for `ioesspie-backup-readonly`, save the private key on your MacBook at `~/.oci/ioesspie_readonly.pem` (`chmod 0600`), and record the Tenancy OCID, User OCID, and Key Fingerprint.
+4. **MacBook disk encryption:** Ensure **macOS FileVault** is enabled (System Settings → Privacy & Security → FileVault) to protect downloaded database and upload backups at rest.
 
-**Rules for Task 2:** read sets only from `sets/` (never `tmp/`); don't modify files inside a set; OCI and MacBook retention (max 5 valid sets each, delete the oldest only after a newer set is verified there) is Task 2's job; to integrate into the schedule use a separate transfer unit that runs after `ioesspie-backup.service` (e.g. `OnSuccess=` or a wrapper) **and** also retries `pending` sets when the day's backup failed; exit codes: `backup.js` 0 ok · 1 failure · 2 usage · 75 locked (retry later). `mark-transferred`/`prune` take the same lock as `create`, so run them sequentially.
+### 14.2 Oracle VM transfer installation (manual)
+
+After Task 1 (`ioesspie-backup.{service,timer}`) is installed on Oracle:
+
+```bash
+# 1. Install OCI transfer config (0640 root:ioesspie) and edit OCI_REGION, OCI_NAMESPACE, OCI_BUCKET
+sudo install -o root -g ioesspie -m 0640 /var/www/ioesspie/app/deploy/oci-transfer.env.example /etc/ioesspie/oci-transfer.env
+sudo nano /etc/ioesspie/oci-transfer.env
+
+# 2. Install systemd transfer unit & timer (daily 03:20 UTC + every 6h retry)
+sudo install -o root -g root -m 0644 /var/www/ioesspie/app/deploy/systemd/ioesspie-backup-transfer.service /etc/systemd/system/
+sudo install -o root -g root -m 0644 /var/www/ioesspie/app/deploy/systemd/ioesspie-backup-transfer.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemd-analyze verify /etc/systemd/system/ioesspie-backup-transfer.service /etc/systemd/system/ioesspie-backup-transfer.timer
+
+# 3. Dry-run and test a real upload before enabling staging pruning
+sudo -u ioesspie /usr/bin/node /var/www/ioesspie/app/scripts/backup/transfer-oci.js \
+  --require-env-from /etc/ioesspie/portfolio.env \
+  --env-from /etc/ioesspie/backup.env \
+  --require-env-from /etc/ioesspie/oci-transfer.env --dry-run
+sudo systemctl start ioesspie-backup-transfer.service
+sudo journalctl -u ioesspie-backup-transfer.service -n 50 --no-pager
+
+# 4. Enable the transfer timer
+sudo systemctl enable --now ioesspie-backup-transfer.timer
+systemctl list-timers ioesspie-backup-transfer.timer --no-pager
+```
+
+5. **Switch `/etc/ioesspie/backup.env` to require OCI verification:** Once at least one transfer succeeds and `state/<id>.oci.json` is recorded, update `/etc/ioesspie/backup.env`:
+   ```ini
+   BACKUP_REQUIRED_DESTINATIONS=oci
+   BACKUP_LOCAL_KEEP=2
+   ```
+   From that point on, local staging on Oracle retains the newest 2 valid sets and prunes older sets **only** after OCI verification succeeds.
+
+### 14.3 MacBook `launchd` installation & verification (manual)
+
+On your MacBook (requires Node.js `>=20` and `npm install` in the repository so `better-sqlite3` is available for `--deep` validation):
+
+```bash
+# 1. Create private config and fill in OCI_REGION, OCI_NAMESPACE, OCI_BUCKET, OCIDs, fingerprint, key path & MACBOOK_BACKUP_DIR
+mkdir -p -m 0700 ~/.config/ioesspie ~/.oci
+install -m 0600 deploy/macbook-pull.env.example ~/.config/ioesspie/macbook-pull.env
+chmod 0600 ~/.oci/ioesspie_readonly.pem
+nano ~/.config/ioesspie/macbook-pull.env
+
+# 2. Verify with a dry-run, then run your first real pull
+npm run backup:pull -- --dry-run
+npm run backup:pull
+npm run backup:pull:status
+
+# 3. Install and load the macOS LaunchAgent (edit paths & `which node` first!)
+cp deploy/launchd/com.ioesspie.backup-pull.plist ~/Library/LaunchAgents/com.ioesspie.backup-pull.plist
+chmod 0644 ~/Library/LaunchAgents/com.ioesspie.backup-pull.plist
+nano ~/Library/LaunchAgents/com.ioesspie.backup-pull.plist
+
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.ioesspie.backup-pull.plist
+launchctl kickstart -k "gui/$(id -u)/com.ioesspie.backup-pull"
+tail -n 50 ~/Library/Logs/ioesspie-backup-pull.log ~/Library/Logs/ioesspie-backup-pull.err.log
+```
+
+The LaunchAgent runs daily at `06:00` local time **and** on login (`RunAtLoad=true`) so missed runs while asleep catch up automatically. Concurrent runs are prevented by `pull-macbook.lock` (exit `75`).
+
+### 14.4 Disaster Recovery Runbooks
+
+#### Recovery A — Oracle VM lost, OCI Object Storage available
+
+1. **Provision a replacement Ubuntu ARM64 VM** and install Node.js 22 LTS, Nginx, system user `ioesspie`, `/var/www/ioesspie/app` (`npm ci --omit=dev`), `/var/lib/ioesspie/`, `/etc/ioesspie/portfolio.env`, and `ioesspie.service` (keep `ioesspie.service` **stopped**).
+2. **Download the latest complete set from OCI** to a temporary directory on the replacement VM (or pull on your MacBook with `npm run backup:pull` and `scp` it over; alternatively run `pull-macbook.js` on the VM with `MACBOOK_BACKUP_DIR=/var/tmp/oci-recovery` and an `api_key` env file):
+   ```bash
+   # Example on the replacement VM using an API-key env file pointing MACBOOK_BACKUP_DIR=/var/tmp/oci-recovery:
+   node /var/www/ioesspie/app/scripts/backup/pull-macbook.js --require-env-from /tmp/recovery-pull.env
+   ls -la /var/tmp/oci-recovery/sets/
+   ```
+3. **Deep-validate and isolated-extract the chosen `<ID>`:**
+   ```bash
+   ID=<backup_id>
+   SET=/var/tmp/oci-recovery/sets/$ID
+   node /var/www/ioesspie/app/scripts/backup/backup.js validate "$SET" --deep
+   node /var/www/ioesspie/app/scripts/backup/restore.js extract "$SET" --dest /var/tmp/restore-verify
+   ```
+4. **Restore SQLite DB and uploads into `/var/lib/ioesspie/`:**
+   ```bash
+   sudo systemctl stop ioesspie.service || true
+   sudo install -d -o ioesspie -g ioesspie -m 0750 /var/lib/ioesspie /var/lib/ioesspie/uploads
+   sudo rm -f /var/lib/ioesspie/portfolio.db-wal /var/lib/ioesspie/portfolio.db-shm
+   sudo install -o ioesspie -g ioesspie -m 0600 /var/tmp/restore-verify/portfolio.db /var/lib/ioesspie/portfolio.db
+   sudo -u ioesspie tar -xzpf "$SET/uploads.tar.gz" -C /var/lib/ioesspie/uploads --no-same-owner
+   ```
+5. **Start and verify:**
+   ```bash
+   sudo systemctl start ioesspie.service
+   systemctl status ioesspie.service --no-pager
+   curl -s http://127.0.0.1:3000/api/films | head -c 300; echo
+   curl -sI http://127.0.0.1:3000/ | head -1
+   ```
+   Open `https://iancujelea.com` and `/admin`, verify reviews, tracks, images, and audio, then remove `/var/tmp/oci-recovery` and `/var/tmp/restore-verify` and re-attach the replacement VM to the OCI Dynamic Group.
+
+#### Recovery B — Oracle VM and OCI unavailable, MacBook available (fully offline)
+
+Requires **zero** access to the original Oracle VM or OCI Object Storage.
+
+1. **On your MacBook, choose and deep-validate the newest local set:**
+   ```bash
+   ls -la ~/Backups/ioesspie-portfolio-oci/sets/
+   ID=<backup_id>
+   SET=~/Backups/ioesspie-portfolio-oci/sets/$ID
+   node scripts/backup/backup.js validate "$SET" --deep
+   node scripts/backup/restore.js extract "$SET" --dest /tmp/mac-restore-check
+   ```
+2. **Transfer the validated set directory to the replacement server:**
+   ```bash
+   scp -r "$SET" ubuntu@<new-server-ip>:/var/tmp/
+   ```
+3. **On the replacement server (with `ioesspie.service` stopped), re-validate and restore:**
+   ```bash
+   ID=<backup_id>
+   SET=/var/tmp/$ID
+   node /var/www/ioesspie/app/scripts/backup/backup.js validate "$SET" --deep
+   sudo install -d -o ioesspie -g ioesspie -m 0750 /var/lib/ioesspie /var/lib/ioesspie/uploads
+   sudo rm -f /var/lib/ioesspie/portfolio.db-wal /var/lib/ioesspie/portfolio.db-shm
+   sudo install -o ioesspie -g ioesspie -m 0600 "$SET/portfolio.db" /var/lib/ioesspie/portfolio.db
+   sudo -u ioesspie tar -xzpf "$SET/uploads.tar.gz" -C /var/lib/ioesspie/uploads --no-same-owner
+   sudo -u ioesspie node -e "const D=require('/var/www/ioesspie/app/node_modules/better-sqlite3');const d=new D('/var/lib/ioesspie/portfolio.db',{readonly:true});console.log('integrity:',d.pragma('integrity_check',{simple:true}))"
+   ```
+4. **Start `ioesspie.service` and verify** (same as Recovery A step 5), then clean up `/var/tmp/$ID` and `/tmp/mac-restore-check`.
 
 ## Appendix – quick command reference
 
-Local macOS (project root, after creating `.env.backup.local`, section 2B):
+Local macOS (project root):
 
 ```bash
-npm run test:backup        # automated tests, temp folders only
-npm run backup             # create a backup of the LOCAL database + uploads
+npm run test:backup        # automated tests (Task 1 + Task 2A + Task 2B + route), temp folders only
+npm run backup             # create a backup of the LOCAL database + uploads (requires .env.backup.local)
 npm run backup:list
 npm run backup:status
 npm run backup:validate    # latest set; add -- --deep for a full check
+npm run backup:pull        # pull missing complete sets from OCI to MacBook (requires ~/.config/ioesspie/macbook-pull.env)
+npm run backup:pull:status # inspect MacBook pull status
 ```
 
 Oracle server:
 
 ```bash
 BK=/var/www/ioesspie/app/scripts/backup/ioesspie-backup
-sudo systemctl start ioesspie-backup.service           # backup now
-sudo -u ioesspie "$BK" status                          # health
-sudo -u ioesspie "$BK" list                            # sets
+sudo systemctl start ioesspie-backup.service           # local backup now
+sudo systemctl start ioesspie-backup-transfer.service  # OCI upload now
+sudo -u ioesspie "$BK" status                          # local staging health
+sudo -u ioesspie "$BK" list                            # local sets
 sudo -u ioesspie "$BK" validate --all --deep           # verify everything
 sudo -u ioesspie "$BK" restore extract "$ID" --dest /var/tmp/rt-test    # isolated restore test
 sudo -u ioesspie "$BK" restore plan "$ID"              # backup vs live comparison
-sudo journalctl -u ioesspie-backup.service -n 50 --no-pager
+sudo -u ioesspie /usr/bin/node /var/www/ioesspie/app/scripts/backup/transfer-oci.js status \
+  --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env
+sudo journalctl -u ioesspie-backup.service -u ioesspie-backup-transfer.service -n 50 --no-pager
 ```

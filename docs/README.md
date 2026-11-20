@@ -9,9 +9,9 @@ Central index of all project documentation for both humans and AI coding agents.
 | **Agent Rules** | How AI coding agents must work in this repo | [`../CLAUDE.md`](../CLAUDE.md) · [`../GEMINI.md`](../GEMINI.md) |
 | **Layer 1: Architecture** | Authoritative system architecture, schema, APIs, security | [`../PROJECT.md`](../PROJECT.md) |
 | **Layer 1B: Infrastructure** | Oracle Cloud VM, systemd, Nginx, Polkit, DNS & hosting | [`infrastructure/ORACLE_SERVER.md`](infrastructure/ORACLE_SERVER.md) |
-| **Operational Manual** | Task 1 backup, validation, local macOS dev & restore runbook | [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md) |
-| **Layer 2: Plans** | Upcoming substantial features (not yet implemented) | [`plans/task-2-offsite-backups.md`](plans/task-2-offsite-backups.md) |
-| **Layer 3: Progress** | Completed tasks & actual verification records | [`progress/task-1-server-backups.md`](progress/task-1-server-backups.md) |
+| **Operational Manual** | Task 1 & Task 2 backup, OCI/MacBook sync, local macOS dev & disaster recovery runbooks | [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md) |
+| **Layer 2: Plans** | Implementation plans (historical & upcoming) | [`plans/task-2-offsite-backups.md`](plans/task-2-offsite-backups.md) |
+| **Layer 3: Progress** | Completed tasks & actual verification records | [`progress/task-1-server-backups.md`](progress/task-1-server-backups.md) · [`progress/task-2-offsite-backups.md`](progress/task-2-offsite-backups.md) |
 
 ## Quick Navigation ("Where do I look?")
 

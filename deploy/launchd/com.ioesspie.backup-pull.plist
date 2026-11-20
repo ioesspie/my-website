@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS launchd LaunchAgent template for periodic OCI -> MacBook backup pull (Task 2B).
+
+  Manual installation on macOS:
+    1. Replace ALL occurrences of /Users/<you> and <path-to-repo> below with real absolute paths
+       and confirm the `node` binary path (`which node`, e.g. /opt/homebrew/bin/node or /usr/local/bin/node).
+    2. Copy to ~/Library/LaunchAgents/com.ioesspie.backup-pull.plist (chmod 0644).
+    3. Load with:
+         launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ioesspie.backup-pull.plist
+    4. Trigger an immediate test run:
+         launchctl kickstart -k gui/$(id -u)/com.ioesspie.backup-pull
+    5. Inspect logs:
+         tail -n 50 ~/Library/Logs/ioesspie-backup-pull.log ~/Library/Logs/ioesspie-backup-pull.err.log
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.ioesspie.backup-pull</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>/Users/&lt;you&gt;/&lt;path-to-repo&gt;/scripts/backup/pull-macbook.js</string>
+    <string>--require-env-from</string>
+    <string>/Users/&lt;you&gt;/.config/ioesspie/macbook-pull.env</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/&lt;you&gt;/&lt;path-to-repo&gt;</string>
+
+  <!-- Run daily at 06:00 local time (after Oracle 03:00 UTC backup + 03:20 UTC OCI upload) -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>6</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+
+  <!-- Also run at login / agent load so missed runs while asleep or powered off catch up -->
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/Users/&lt;you&gt;/Library/Logs/ioesspie-backup-pull.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/Users/&lt;you&gt;/Library/Logs/ioesspie-backup-pull.err.log</string>
+
+  <key>Nice</key>
+  <integer>10</integer>
+
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>

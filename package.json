@@ -14,11 +14,13 @@
     "import-defaults": "node server/importDefaults.js",
     "set-password": "node server/setPassword.js",
     "test": "node --test server/test.js",
-    "test:backup": "node --test scripts/backup/test/backup.test.js scripts/backup/test/transfer.test.js server/backup-route.test.js",
+    "test:backup": "node --test scripts/backup/test/backup.test.js scripts/backup/test/transfer.test.js scripts/backup/test/pull-macbook.test.js server/backup-route.test.js",
     "backup": "node scripts/backup/local.js create",
     "backup:list": "node scripts/backup/local.js list",
     "backup:status": "node scripts/backup/local.js status",
-    "backup:validate": "node scripts/backup/local.js validate --latest"
+    "backup:validate": "node scripts/backup/local.js validate --latest",
+    "backup:pull": "node scripts/backup/pull-macbook.js --require-env-from \"${MACBOOK_PULL_ENV:-$HOME/.config/ioesspie/macbook-pull.env}\"",
+    "backup:pull:status": "node scripts/backup/pull-macbook.js --require-env-from \"${MACBOOK_PULL_ENV:-$HOME/.config/ioesspie/macbook-pull.env}\" status"
   },
   "dependencies": {
     "better-sqlite3": "^12.0.0",
