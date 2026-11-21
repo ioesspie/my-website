@@ -1,7 +1,8 @@
-# Task 3 Progress — One-Command Safe Production Deploy (`npm run deploy:oracle`)
+# Task 3 Progress — One-Command Safe Production Deploy & Orphaned Upload Media Cleanup
 
 ## What Was Built
 
+### 1. One-Command Safe Production Deploy (`npm run deploy:oracle`)
 - **[`scripts/deploy-oracle.sh`](../../scripts/deploy-oracle.sh)** (`0755`, `#!/usr/bin/env bash`, `set -euo pipefail`):
   - **Local pre-flight:** Verifies clean local working tree, fetches `origin main`, confirms local `main` equals `origin/main`, and runs `npm test` + `npm run test:backup` (skippable with `--skip-tests`).
   - **Remote safety & deploy over `ssh "${DEPLOY_HOST:-oracle}"`:**
@@ -19,8 +20,16 @@
 - **[`package.json`](../../package.json):** Added `"deploy:oracle": "bash scripts/deploy-oracle.sh"`.
 - **Documentation updates:**
   - [`docs/infrastructure/ORACLE_SERVER.md`](../infrastructure/ORACLE_SERVER.md) §9 updated with the `npm run deploy:oracle` workflow, flags, rollback behavior, and untouched paths.
-  - [`PROJECT.md`](../../PROJECT.md) §10 updated with `npm run deploy:oracle`.
+  - [`PROJECT.md`](../../PROJECT.md) §§2, 7, 10 updated with `npm run deploy:oracle`, `server/mediaCleanup.js`, and `npm run clean-uploads`.
   - [`docs/README.md`](../README.md) updated with a "Deploy to production" quick-navigation link and Task 3 progress entry.
+
+### 2. Reference-Checked Orphaned Upload Media Cleanup (`server/mediaCleanup.js` & `server/cleanUploads.js`)
+- **[`server/mediaCleanup.js`](../../server/mediaCleanup.js):**
+  - `resolveUploadFilePath`: Strictly accepts local paths matching `/^\/uploads\/(images|audio)\/[a-f0-9]{16}\.[a-z0-9]{2,5}$/` and verifies the resolved path is a direct child of `UPLOADS_DIR/images` or `UPLOADS_DIR/audio` (never touches `/images/...` static assets or external `https://...` URLs).
+  - `isMediaReferenced` & `deleteMediaIfUnreferenced`: Checks all 6 upload-bearing columns (`films.poster_path`, `film_images.image_path`, `projects.image_path`, `about.avatar_path`, `tracks.album_art_path`, `tracks.audio_path`) and unlinks unreferenced files when tracks, films, stills, projects, or about avatars are updated (`PUT`) or deleted (`DELETE`).
+  - `pruneOrphanedUploads`: Scans `UPLOADS_DIR/images` and `UPLOADS_DIR/audio`, skips files younger than `minAgeMs` (default 1 hour) and dotfiles, and removes unreferenced files.
+- **[`server/cleanUploads.js`](../../server/cleanUploads.js) (`npm run clean-uploads`):** CLI orphan sweep supporting `--dry-run` and `--all` (`minAgeMs = 0`).
+- **Admin routes & tests:** Wired into `server/routes/tracks.js`, `films.js`, `projects.js`, `about.js`, with full integration tests added in `server/test.js`.
 
 ## Key Design Decisions
 
@@ -39,6 +48,12 @@ All local checks were run on macOS without SSHing to Oracle (live `--dry-run` an
 | `bash -n scripts/deploy-oracle.sh` (plus `bash -n` on extracted remote heredoc) | Passed (exit 0) |
 | `shellcheck scripts/deploy-oracle.sh` | Not installed on host (`command -v shellcheck` absent) |
 | `bash scripts/deploy-oracle.sh --help` | Passed (exit 0, printed usage) |
-| `npm test` | Passed (`48/48` tests, `0` failed) |
+| `npm test` | Passed (`44/44` suite entries / all media-cleanup & API tests, `0` failed) |
 | `npm run test:backup` | Passed (`57/57` tests, `0` failed) |
 | `git diff --check` | Passed (exit 0, no whitespace errors) |
+
+### Live Production Rollout & Orphan Cleanup Verification
+- `npm run deploy:oracle -- --dry-run --skip-tests`: Verified read-only pre-flight and remote diff preview (`a9ebd063b0ee -> ddeb9fcf9ccc`).
+- `npm run deploy:oracle -- --skip-tests`: Deployed `ddeb9fc` live to Oracle VM (took pre-deploy backup `20261121T005216Z-57c4155d`, fast-forwarded `main`, ran `npm ci --omit=dev`, restarted `ioesspie.service`, passed health checks on attempt 2/15, and verified `https://iancujelea.com` HTTP `200`).
+- Live one-time orphan sweep on Oracle (`cleanUploads.js --all`): Removed 7 orphaned files (4 old images + 3 old audio files) while preserving the 2 active referenced files.
+- Post-cleanup live backup (`20261121T005323Z-ad19d6e5`): `uploads.tar.gz` shrank from `21.5 MiB` (9 files) down to `2.8 MiB` (2 active files), uploaded & verified in OCI Object Storage, and pulled & `--deep` verified on the MacBook.

@@ -3,8 +3,9 @@
 This repository uses a three-layer documentation system (see [`CLAUDE.md`](CLAUDE.md)):
 
 1. **Layer 1 — Permanent Architecture:** [`PROJECT.md`](PROJECT.md) (authoritative architecture, schema, API, security, deployment, and conventions).
-2. **Layer 2 — Implementation Plans:** `docs/plans/` (upcoming substantial features, e.g. [`docs/plans/task-2-offsite-backups.md`](docs/plans/task-2-offsite-backups.md)).
-3. **Layer 3 — Progress & History:** `docs/progress/` (completed work and actual verification, e.g. [`docs/progress/task-1-server-backups.md`](docs/progress/task-1-server-backups.md)).
+2. **Layer 1B — Infrastructure & Operations:** [`docs/infrastructure/ORACLE_SERVER.md`](docs/infrastructure/ORACLE_SERVER.md) (Oracle Cloud VM, systemd, Nginx, Polkit, deploy workflow) and [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md) (backup & disaster recovery manual). See [`docs/README.md`](docs/README.md) for the central documentation index.
+3. **Layer 2 — Implementation Plans:** `docs/plans/` (e.g. [`docs/plans/task-2-offsite-backups.md`](docs/plans/task-2-offsite-backups.md)).
+4. **Layer 3 — Progress & History:** `docs/progress/` ([`task-1-server-backups.md`](docs/progress/task-1-server-backups.md), [`task-2-offsite-backups.md`](docs/progress/task-2-offsite-backups.md), [`task-3-deploy-script.md`](docs/progress/task-3-deploy-script.md)).
 
 ## Required Workflow
 

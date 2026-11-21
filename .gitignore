@@ -4,6 +4,7 @@ data/
 uploads/
 passwords.txt
 to-do.txt
+useful-commands.txt
 .env
 .env.*
 !.env.example

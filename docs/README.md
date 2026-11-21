@@ -20,5 +20,5 @@ Central index of all project documentation for both humans and AI coding agents.
 - **Deploy, configure systemd/Nginx/Polkit, or troubleshoot Oracle:** [`infrastructure/ORACLE_SERVER.md`](infrastructure/ORACLE_SERVER.md)
 - **Run local backups on macOS or restore a database/uploads:** [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md)
 - **Implement off-site OCI + MacBook backups (Task 2):** [`plans/task-2-offsite-backups.md`](plans/task-2-offsite-backups.md)
-- **See what Task 1 actually built and tested:** [`progress/task-1-server-backups.md`](progress/task-1-server-backups.md)
+- **See what was built, tested & deployed (Progress History):** [`progress/task-1-server-backups.md`](progress/task-1-server-backups.md) · [`progress/task-2-offsite-backups.md`](progress/task-2-offsite-backups.md) · [`progress/task-3-deploy-script.md`](progress/task-3-deploy-script.md)
 - **First-time local setup & npm scripts:** [`../README.md`](../README.md)
