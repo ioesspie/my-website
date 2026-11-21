@@ -1,6 +1,6 @@
 # Progress Record — Task 2: Off-Site Backups (OCI Object Storage & MacBook)
 
-> **Status:** Completed in Git (`development` branch; manual OCI Console setup, Oracle VM deployment, and MacBook `launchd` installation remain manual operator steps).
+> **Status:** Completed, deployed to production (Oracle VM + OCI Object Storage + MacBook `launchd`), and end-to-end verified (including offline restore).
 > **Operational & Recovery Guide:** [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) (Section 14) · **Original Plan:** [`../plans/task-2-offsite-backups.md`](../plans/task-2-offsite-backups.md)
 
 ---
@@ -78,8 +78,12 @@ Executed locally on macOS (`Node.js` built-in test runner, offline temp dirs and
 
 ---
 
-## 5. Pending Manual Deployment Steps
+## 5. Production Deployment & Live End-to-End Verification
 
-- Create the private OCI Object Storage bucket, Dynamic Group + IAM policy (Oracle VM), and read-only IAM user + API key (MacBook) per [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §14.1.
-- Deploy Task 1 & Task 2 units/rules (`ioesspie-backup.{service,timer}`, `ioesspie-backup-transfer.{service,timer}`, `50-ioesspie-backup.rules`) and Nginx `/api/admin/backup` `900s` timeout to the live Oracle VM, then switch `/etc/ioesspie/backup.env` to `BACKUP_REQUIRED_DESTINATIONS=oci` and `BACKUP_LOCAL_KEEP=2`.
-- Install `~/.config/ioesspie/macbook-pull.env` and `~/Library/LaunchAgents/com.ioesspie.backup-pull.plist` on the MacBook and verify end-to-end pull + restore.
+Completed and verified on live Oracle VM (`Ubuntu 24.04.5 LTS aarch64`, Node.js `v22.23.4`, `systemd 255`), private OCI Object Storage bucket (`eu-frankfurt-1`), and personal MacBook:
+
+- **Oracle VM native test run:** `npm run test:backup` on Oracle VM — **57 passed, 0 failed**.
+- **Oracle VM deployment:** Deployed `ioesspie.service`, `ioesspie-backup.{service,timer}`, `ioesspie-backup-transfer.{service,timer}`, `50-ioesspie-backup.rules` (`0644`, verified `POLKIT OK`), `/etc/ioesspie/backup.env` (`BACKUP_REQUIRED_DESTINATIONS=oci`, `BACKUP_LOCAL_KEEP=2`), `/etc/ioesspie/oci-transfer.env`, `ADMIN_BACKUP_MODE=systemd`, and Nginx `900s` timeout on `/api/admin/backup` (`nginx -t` OK; `https://iancujelea.com` → `HTTP/2 200`).
+- **Live backup & OCI transfer (Instance Principal):** `ioesspie-backup.service` created and verified set `20261120T233420Z-3ae8b106` (WAL DB + uploads); `ioesspie-backup-transfer.service` uploaded via Instance Principal, verified SHA-256 read-back, and recorded `verified_at={"oci":true}` (`HEALTH: OK`).
+- **Live MacBook pull & `launchd`:** Configured `~/.config/ioesspie/macbook-pull.env` (`0600`) with read-only IAM API key; `npm run backup:pull` downloaded & `--deep` verified the set into `~/Backups/ioesspie-portfolio-oci/sets/`; `~/Library/LaunchAgents/com.ioesspie.backup-pull.plist` bootstrapped and verified (`last exit code = 0`).
+- **Offline Disaster Recovery test:** `node scripts/backup/restore.js extract` on the MacBook copy passed (`RESTORE VERIFIED`, `integrity_check=ok`, all 10 tables & all 7 uploaded files matched manifest SHA-256).

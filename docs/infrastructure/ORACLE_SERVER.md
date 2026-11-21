@@ -2,7 +2,7 @@
 
 This document explains the intended Oracle Cloud Infrastructure (OCI) hosting architecture, filesystem layout, systemd services, security model, networking, and operational/recovery procedures for the Ioesspie portfolio website.
 
-> **Verification boundary:** Key live production Oracle VM facts below (OS, Node.js, systemd, tar, disk, `ioesspie` user, `ioesspie.service`, `/etc/ioesspie/portfolio.env`, Nginx/SSL, and absence of `oci` CLI) were **verified via read-only SSH** on the live Oracle VM. However, **Task 1 and Task 2 backup units, timers, Polkit rules, and Nginx `/api/admin/backup` timeout config are implemented in Git (`development`) and NOT yet deployed to Oracle**. Earlier Task 1 unit/Polkit integration tests were also verified on a separate UTM Ubuntu 26.04 ARM64 VM (Node.js 22.22.1, systemd 259).
+> **Verification status:** Live production Oracle VM facts below (OS, Node.js, systemd, tar, disk, `ioesspie` user, `ioesspie.service`, `/etc/ioesspie/portfolio.env`, Nginx/SSL, and absence of `oci` CLI) and the **full Task 1 & Task 2 backup stack** (`ioesspie.service`, `ioesspie-backup.{service,timer}`, `ioesspie-backup-transfer.{service,timer}`, `50-ioesspie-backup.rules`, Nginx `900s` timeout on `/api/admin/backup`, OCI Instance Principal transfer, and MacBook `launchd` pull + offline restore) are **deployed and verified live**. Earlier Task 1 unit/Polkit integration tests were also verified on a separate UTM Ubuntu 26.04 ARM64 VM (Node.js 22.22.1, systemd 259).
 
 ---
 
@@ -60,25 +60,25 @@ Layout expected by [`deploy/systemd/ioesspie.service`](../../deploy/systemd/ioes
 
 ## 4. Systemd Architecture
 
-Backup and transfer unit templates live in `deploy/systemd/` (branch `development`) and are **not yet deployed on Oracle** until manually installed. (`ioesspie.service` itself is live and active.)
+All five units/timers from `deploy/systemd/` are **installed, enabled, and verified live on Oracle**.
 
-### `ioesspie.service` ([template](../../deploy/systemd/ioesspie.service))
-- Runs the Express web app (`Type=simple`) as `ioesspie:ioesspie` (**active** on Oracle; updated template with D-Bus/Polkit/backup-isolation directives pending deployment).
+### `ioesspie.service` ([template](../../deploy/systemd/ioesspie.service)) — *deployed & active*
+- Runs the Express web app (`Type=simple`) as `ioesspie:ioesspie` with D-Bus/Polkit access and `/var/backups/ioesspie` hidden.
 - `After=network.target local-fs.target dbus.service polkit.service` (D-Bus + Polkit needed for dashboard-triggered backups).
 - `ReadWritePaths=/var/lib/ioesspie`, `InaccessiblePaths=-/var/backups/ioesspie`.
 
-### `ioesspie-backup.service` ([template](../../deploy/systemd/ioesspie-backup.service)) — *not yet deployed*
+### `ioesspie-backup.service` ([template](../../deploy/systemd/ioesspie-backup.service)) — *deployed & verified*
 - `Type=oneshot` running `scripts/backup/backup.js --require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env create`.
 - Deliberately **not** tied to `ioesspie.service` (backups must still work if the web app is down, and backups never stop/restart the web app).
 - Resource limits: `Nice=19`, `IOSchedulingClass=idle`, `CPUQuota=50%`, `MemoryHigh=384M`, `MemoryMax=512M`, `TimeoutStartSec=1h`.
 - `ReadWritePaths=/var/backups/ioesspie /var/lib/ioesspie` (DB dir needs write access for SQLite `-shm` even on a read-only connection) and `ReadOnlyPaths=/var/lib/ioesspie/uploads`.
 - `backup.js` reads **only** `DB_PATH`, `UPLOADS_DIR`, and `BACKUP_*` from the env files; app secrets never enter its environment.
 
-### `ioesspie-backup.timer` ([template](../../deploy/systemd/ioesspie-backup.timer)) — *not yet deployed*
+### `ioesspie-backup.timer` ([template](../../deploy/systemd/ioesspie-backup.timer)) — *deployed & enabled*
 - Triggers `ioesspie-backup.service` daily at `03:00` UTC (`OnCalendar=*-*-* 03:00:00`; server timezone verified as `Etc/UTC`).
 - `Persistent=true` (catches up missed runs after downtime), `RandomizedDelaySec=300` (5-minute jitter), `AccuracySec=1min`.
 
-### `ioesspie-backup-transfer.service` & `ioesspie-backup-transfer.timer` ([service](../../deploy/systemd/ioesspie-backup-transfer.service) · [timer](../../deploy/systemd/ioesspie-backup-transfer.timer)) — *not yet deployed*
+### `ioesspie-backup-transfer.service` & `ioesspie-backup-transfer.timer` ([service](../../deploy/systemd/ioesspie-backup-transfer.service) · [timer](../../deploy/systemd/ioesspie-backup-transfer.timer)) — *deployed, enabled & verified*
 - `Type=oneshot` running `scripts/backup/transfer-oci.js` as `ioesspie:ioesspie` with `--require-env-from /etc/ioesspie/portfolio.env --env-from /etc/ioesspie/backup.env --require-env-from /etc/ioesspie/oci-transfer.env`.
 - Uses pure Node.js OCI Instance Principal authentication (`scripts/backup/lib/oci.js`); does not require the `oci` CLI (verified not installed on Oracle).
 - Timer runs at `03:20`, `09:20`, `15:20`, `21:20` UTC (`Persistent=true`, `RandomizedDelaySec=120`) to upload after daily backups and retry failed transfers independently.
@@ -106,7 +106,7 @@ Backup and transfer unit templates live in `deploy/systemd/` (branch `developmen
 - **Nginx configuration (verified via read-only SSH):**
   - Live on `iancujelea.com` with Cloudflare Origin SSL (`/etc/ssl/cloudflare/iancujelea.pem`) and `client_max_body_size 25M` (accommodates 20 MB audio uploads + multipart overhead).
   - Reverse proxies to `http://127.0.0.1:3000` with `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`.
-  - **Pending update:** Still needs `proxy_read_timeout 900s` and `proxy_send_timeout 900s` on `location = /api/admin/backup` to match Express's 15-minute backup trigger timeout (documented in [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) section 8A).
+  - `location = /api/admin/backup` configured with `proxy_read_timeout 900s` and `proxy_send_timeout 900s` (deployed & `nginx -t` verified).
 - **Firewall:** Only SSH (22) and HTTP/HTTPS (80/443) exposed publicly; port 3000 stays bound to loopback.
 
 ---
@@ -125,7 +125,7 @@ Backup and transfer unit templates live in `deploy/systemd/` (branch `developmen
 
 ## 8. Backup & Disaster-Recovery Architecture
 
-- **Implemented in Git (`development`), NOT yet deployed to Oracle:**
+- **Deployed and live-verified on Oracle VM, OCI Object Storage, and MacBook:**
   - **Task 1 (Local Server Staging):** SQLite Online Backup API (`db.backup()`, read-only, WAL-safe), `uploads.tar.gz` with `mtime` cutoff, `manifest.json` (v1), `SHA256SUMS`, `--deep` validation, atomic `backup.lock`, staging retention, `restore.js` (`extract` & `plan`), systemd timer, and Admin dashboard trigger. See [`../progress/task-1-server-backups.md`](../progress/task-1-server-backups.md).
   - **Task 2 (Off-Site Three-Location Strategy — OCI Object Storage & MacBook):** Pure Node.js OCI client (`scripts/backup/lib/oci.js`, no `oci` CLI needed), Oracle VM → OCI uploader (`scripts/backup/transfer-oci.js` + `ioesspie-backup-transfer.{service,timer}`), read-only OCI → MacBook puller (`scripts/backup/pull-macbook.js` + `deploy/launchd/com.ioesspie.backup-pull.plist`), 5-set retention per remote destination, and Recovery A / Recovery B runbooks. See [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §14 and [`../progress/task-2-offsite-backups.md`](../progress/task-2-offsite-backups.md).
 
@@ -133,17 +133,41 @@ Backup and transfer unit templates live in `deploy/systemd/` (branch `developmen
 
 ## 9. Deployment & Maintenance Commands
 
-**Intended installation steps** (detailed in [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) section 3):
-1. Install Node.js 22 LTS, Nginx, and system dependencies; create `ioesspie` system user.
-2. Deploy code to `/var/www/ioesspie/app` and run `npm ci --omit=dev` (or `npm install --production`).
-3. Create `/var/lib/ioesspie`, `/var/lib/ioesspie/uploads`, `/var/backups/ioesspie`, and `/etc/ioesspie/`.
-4. Create `/etc/ioesspie/portfolio.env` (`0640 root:ioesspie`) and `/etc/ioesspie/backup.env`.
-5. Install `deploy/systemd/*.service` and `*.timer` to `/etc/systemd/system/`, `systemctl daemon-reload`, `systemd-analyze verify`.
-6. Install `deploy/polkit/50-ioesspie-backup.rules` (`0644`) to `/etc/polkit-1/rules.d/`.
-7. Configure Nginx reverse proxy (including `client_max_body_size` and `/api/admin/backup` 900s timeouts) and HTTPS.
-8. Enable and start `ioesspie.service` and `ioesspie-backup.timer`.
+### Production Deploy (`npm run deploy:oracle`)
 
-*(Note: No automated Git/CI-CD push-to-production pipeline exists in this repository yet.)*
+Routine updates to the live Oracle VM are automated by [`scripts/deploy-oracle.sh`](../../scripts/deploy-oracle.sh) (run locally from the MacBook over SSH alias `oracle`, overridable via `DEPLOY_HOST`). Initial one-time VM provisioning is documented in [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §3.
+
+**Normal workflow:**
+1. Develop and commit on `development`.
+2. Merge `development` into `main` and push `main` to `origin`.
+3. Preview or deploy from the MacBook:
+   ```bash
+   npm run deploy:oracle -- --dry-run   # read-only preview
+   npm run deploy:oracle                # live deploy
+   ```
+
+**What the script does:**
+1. **Local pre-flight:** Refuses if the local working tree is dirty or local `main` does not match `origin/main` after `git fetch`; runs `npm test` and `npm run test:backup` (unless `--skip-tests`).
+2. **Remote state check:** Refuses if `/var/www/ioesspie/app` is dirty, not on `main`, or diverged from `origin/main`. Exits cleanly if already up to date (unless `--force-units` or `--restart`).
+3. **Pre-deploy safety backup:** Starts `ioesspie-backup.service` and aborts if it fails.
+4. **Update & conditional installs:** Fast-forwards `origin/main` as `ioesspie`, runs `npm ci --omit=dev` (with `HOME=/tmp`) only if `package.json` or `package-lock.json` changed, and reinstalls explicit `deploy/systemd/*` + `deploy/polkit/50-ioesspie-backup.rules` (`0644 root:root`) + `systemctl daemon-reload` + `systemd-analyze verify` only if those files changed (or `--force-units`).
+5. **Restart & health checks:** Restarts `ioesspie.service`, retries for ~15 s until `systemctl is-active`, `http://127.0.0.1:3000/`, and `http://127.0.0.1:3000/api/settings` all return `200`, then verifies `https://iancujelea.com` returns `200` from the MacBook.
+
+**Flags:**
+- `--dry-run` — Read-only pre-flight + remote fetch + planned actions; makes no changes.
+- `--skip-tests` — Skip local `npm test` and `npm run test:backup`.
+- `--force-units` — Reinstall systemd units and Polkit rule even if unchanged.
+- `--restart` — Restart `ioesspie.service` even if no new commits exist.
+- `-h` / `--help` — Print usage.
+
+**Automatic rollback:**
+- If `ioesspie.service` fails to restart or fails the ~15 s health check, the script prints the last 40 `journalctl` lines, resets the checkout back to the previous commit, re-runs `npm ci --omit=dev` and unit reinstalls if they had changed, restarts, re-checks health, and exits non-zero.
+- **Database safety:** The script **never** restores SQLite automatically. If a new migration in `migrations/` modified or damaged live data, restore the pre-deploy backup ID printed by the script using [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §11.2.
+
+**Never touched by the script:**
+- Server config outside Git: `/etc/ioesspie/portfolio.env`, `/etc/ioesspie/backup.env`, `/etc/ioesspie/oci-transfer.env`.
+- Persistent data and backup storage: `/var/lib/ioesspie/` (live DB & uploads) and `/var/backups/ioesspie/` (except triggering `ioesspie-backup.service`).
+- Nginx configuration (`/etc/nginx/sites-available/ioesspie`) and systemd timer enablement.
 
 **Operational commands (on Oracle):**
 ```bash
@@ -170,10 +194,10 @@ ss -tlnp | grep -E ':(80|443|3000)\b'
 
 | Scenario | Recovery Mechanism | Available Today? |
 |---|---|---|
-| **App process crash** | `systemd` auto-restarts (`Restart=on-failure`) | Yes (once unit installed) |
-| **Full server reboot** | `ioesspie.service` & `ioesspie-backup.timer` start on boot (`Persistent=true` catches up missed backups) | Yes (once units enabled) |
+| **App process crash** | `systemd` auto-restarts (`Restart=on-failure`) | Yes (live) |
+| **Full server reboot** | `ioesspie.service` & `ioesspie-backup.timer` start on boot (`Persistent=true` catches up missed backups) | Yes (live) |
 | **Database corruption** | Stop app, move `portfolio.db*` aside, restore validated snapshot via [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §11.2 | Yes (from local `sets/`) |
 | **Lost uploads** | Restore `uploads.tar.gz` from matching backup ID (§11.3) | Yes (from local `sets/`) |
 | **Disk exhaustion** | Backup disk guard refuses new runs without deleting existing sets; inspect `du -sh /var/backups/ioesspie/*` | Yes |
 | **Failed backup run** | Logged to `journald` and `failed/*.json`; existing valid sets untouched | Yes |
-| **Total loss of Oracle VM** | Provision replacement VM, restore from **OCI Object Storage** (Recovery A) or **MacBook** (Recovery B) per [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §14.4 | Implemented in Git (pending OCI setup & deployment) |
+| **Total loss of Oracle VM** | Provision replacement VM, restore from **OCI Object Storage** (Recovery A) or **MacBook** (Recovery B) per [`../BACKUP_GUIDE.md`](../BACKUP_GUIDE.md) §14.4 | Yes (live & offline restore verified) |

@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../db');
 const v = require('../validate');
+const { deleteMediaIfUnreferenced } = require('../mediaCleanup');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
@@ -199,7 +200,7 @@ adminRouter.put('/:id', (req, res) => {
   try {
     const id = v.parseId(req.params.id);
     if (!id) return badId(res);
-    const existing = db.prepare('SELECT id FROM projects WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT id, image_path FROM projects WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: 'Project not found' });
 
     const { data, error } = v.applySchema(req.body, PROJECT_SCHEMA);
@@ -243,6 +244,9 @@ adminRouter.put('/:id', (req, res) => {
     });
 
     updateTx();
+    if ('image_path' in data && existing.image_path && existing.image_path !== data.image_path) {
+      deleteMediaIfUnreferenced(db, existing.image_path);
+    }
     res.json(present(db.prepare('SELECT * FROM projects WHERE id = ?').get(id)));
   } catch (err) {
     console.error('Error updating project:', err);
@@ -268,8 +272,16 @@ adminRouter.delete('/:id', (req, res) => {
   try {
     const id = v.parseId(req.params.id);
     if (!id) return badId(res);
+    const existing = db.prepare('SELECT id, image_path FROM projects WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Project not found' });
+
     const r = db.prepare('DELETE FROM projects WHERE id = ?').run(id);
     if (!r.changes) return res.status(404).json({ error: 'Project not found' });
+
+    if (existing.image_path) {
+      deleteMediaIfUnreferenced(db, existing.image_path);
+    }
+
     res.json({ message: 'Project deleted', id });
   } catch (err) {
     console.error('Error deleting project:', err);

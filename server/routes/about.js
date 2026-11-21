@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../db');
 const v = require('../validate');
+const { deleteMediaIfUnreferenced } = require('../mediaCleanup');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
@@ -69,9 +70,15 @@ adminRouter.put('/', (req, res) => {
     if ('name' in data && !data.name) return res.status(400).json({ error: 'Name is required' });
     if ('bio' in data && !data.bio) return res.status(400).json({ error: 'Bio is required' });
 
+    const existing = db.prepare('SELECT avatar_path FROM about WHERE id = 1').get();
+
     db.prepare(
       `UPDATE about SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = 1`
     ).run(...cols.map(c => data[c]));
+
+    if ('avatar_path' in data && existing && existing.avatar_path && existing.avatar_path !== data.avatar_path) {
+      deleteMediaIfUnreferenced(db, existing.avatar_path);
+    }
 
     res.json(getAbout());
   } catch (err) {

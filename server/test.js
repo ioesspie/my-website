@@ -1151,6 +1151,180 @@ test('admin deletes still, track, project, and review (stills cascade)', async (
   assert.equal((await api('DELETE', `/api/admin/films/${state.filmId}`)).status, 404);
 });
 
+// ---------- Media Cleanup (Unreferenced & Orphaned Uploads) ----------
+test('media cleanup: replacing or deleting records removes unreferenced files, preserves shared references until last reference removed, never touches /images/... or https://..., and prunes aged orphans', async () => {
+  const uploadImg = async (name = 'img.png') => {
+    const r = await api('POST', '/api/admin/upload/image', { form: fileForm(name, 'image/png', PNG) });
+    assert.equal(r.status, 201);
+    return r.body.path;
+  };
+  const uploadAud = async (name = 'song.mp3') => {
+    const r = await api('POST', '/api/admin/upload/audio', { form: fileForm(name, 'audio/mpeg', Buffer.from('ID3fakeaudio')) });
+    assert.equal(r.status, 201);
+    return r.body.path;
+  };
+  const diskPath = (urlPath) => path.join(ENV.UPLOADS_DIR, urlPath.replace(/^\/uploads\//, ''));
+  const existsOnDisk = (urlPath) => fs.existsSync(diskPath(urlPath));
+
+  // 1. Track: replacing album_art_path & audio_path deletes old files; deleting track deletes remaining files
+  const trackArt1 = await uploadImg('track-art-1.png');
+  const trackArt2 = await uploadImg('track-art-2.png');
+  const trackAud1 = await uploadAud('track-aud-1.mp3');
+  const trackAud2 = await uploadAud('track-aud-2.mp3');
+  assert.ok(existsOnDisk(trackArt1) && existsOnDisk(trackArt2) && existsOnDisk(trackAud1) && existsOnDisk(trackAud2));
+
+  const createdTrack = await api('POST', '/api/admin/tracks', {
+    body: { title: 'Cleanup Track', audio_path: trackAud1, album_art_path: trackArt1 }
+  });
+  assert.equal(createdTrack.status, 201);
+
+  const updatedTrack = await api('PUT', `/api/admin/tracks/${createdTrack.body.id}`, {
+    body: { audio_path: trackAud2, album_art_path: trackArt2 }
+  });
+  assert.equal(updatedTrack.status, 200);
+  assert.equal(existsOnDisk(trackArt1), false, 'old unreferenced track album art removed on PUT');
+  assert.equal(existsOnDisk(trackAud1), false, 'old unreferenced track audio removed on PUT');
+  assert.equal(existsOnDisk(trackArt2), true, 'new track album art kept');
+  assert.equal(existsOnDisk(trackAud2), true, 'new track audio kept');
+
+  assert.equal((await api('DELETE', `/api/admin/tracks/${createdTrack.body.id}`)).status, 200);
+  assert.equal(existsOnDisk(trackArt2), false, 'track album art removed on DELETE');
+  assert.equal(existsOnDisk(trackAud2), false, 'track audio removed on DELETE');
+
+  // 2. Film & Film Stills: replacing poster_path, deleting still, and cascade-deleting film + stills
+  const poster1 = await uploadImg('poster-1.png');
+  const poster2 = await uploadImg('poster-2.png');
+  const still1 = await uploadImg('still-1.png');
+  const still2 = await uploadImg('still-2.png');
+
+  const createdFilm = await api('POST', '/api/admin/films', {
+    body: { title: 'Cleanup Film', poster_path: poster1 }
+  });
+  assert.equal(createdFilm.status, 201);
+
+  const s1 = await api('POST', `/api/admin/films/${createdFilm.body.id}/images`, { body: { image_path: still1 } });
+  const s2 = await api('POST', `/api/admin/films/${createdFilm.body.id}/images`, { body: { image_path: still2 } });
+  assert.equal(s1.status, 201);
+  assert.equal(s2.status, 201);
+
+  // Replace film poster
+  assert.equal((await api('PUT', `/api/admin/films/${createdFilm.body.id}`, { body: { poster_path: poster2 } })).status, 200);
+  assert.equal(existsOnDisk(poster1), false, 'old unreferenced film poster removed on PUT');
+  assert.equal(existsOnDisk(poster2), true, 'new film poster kept');
+
+  // Delete single still
+  assert.equal((await api('DELETE', `/api/admin/films/images/${s1.body.id}`)).status, 200);
+  assert.equal(existsOnDisk(still1), false, 'deleted still image removed from disk');
+  assert.equal(existsOnDisk(still2), true, 'remaining still image kept on disk');
+
+  // Delete film -> cascades to remaining still2 and removes both poster2 and still2 from disk
+  assert.equal((await api('DELETE', `/api/admin/films/${createdFilm.body.id}`)).status, 200);
+  assert.equal(existsOnDisk(poster2), false, 'film poster removed on film DELETE');
+  assert.equal(existsOnDisk(still2), false, 'cascaded film still removed on film DELETE');
+
+  // 3. Project & About: replacing and deleting cleans up unreferenced files
+  const projImg1 = await uploadImg('proj-1.png');
+  const projImg2 = await uploadImg('proj-2.png');
+  const createdProj = await api('POST', '/api/admin/projects', {
+    body: { title: 'Cleanup Project', image_path: projImg1 }
+  });
+  assert.equal(createdProj.status, 201);
+
+  assert.equal((await api('PUT', `/api/admin/projects/${createdProj.body.id}`, { body: { image_path: projImg2 } })).status, 200);
+  assert.equal(existsOnDisk(projImg1), false, 'old project image removed on PUT');
+  assert.equal(existsOnDisk(projImg2), true, 'new project image kept');
+
+  assert.equal((await api('DELETE', `/api/admin/projects/${createdProj.body.id}`)).status, 200);
+  assert.equal(existsOnDisk(projImg2), false, 'project image removed on DELETE');
+
+  // About avatar replacement (Note: state.replacementPath was still shared by state.trackId and about;
+  // delete state.trackId first, then replace about.avatar_path so state.replacementPath becomes unreferenced)
+  const oldTrack = (await api('GET', '/api/tracks', { auth: false })).body.find(t => t.id === state.trackId);
+  assert.ok(oldTrack);
+  const oldTrackAudio = oldTrack.audio_path;
+  assert.equal((await api('DELETE', `/api/admin/tracks/${state.trackId}`)).status, 200);
+  assert.equal(existsOnDisk(oldTrackAudio), false, 'state.trackId audio deleted when track deleted');
+  assert.equal(existsOnDisk(state.replacementPath), true, 'state.replacementPath still referenced by about.avatar_path');
+
+  const aboutAvatar = await uploadImg('about-avatar.png');
+  assert.equal((await api('PUT', '/api/admin/about', { body: { avatar_path: aboutAvatar } })).status, 200);
+  assert.equal(existsOnDisk(state.replacementPath), false, 'old about avatar deleted once last reference in about is replaced');
+  assert.equal(existsOnDisk(aboutAvatar), true, 'new about avatar kept on disk');
+
+  // 4. Shared reference counting: if two records share the same /uploads/... path, deleting one does NOT delete the file until the last reference is removed
+  const sharedImg = await uploadImg('shared.png');
+  const sharedFilm = await api('POST', '/api/admin/films', { body: { title: 'Shared Ref Film', poster_path: sharedImg } });
+  const sharedProj = await api('POST', '/api/admin/projects', { body: { title: 'Shared Ref Project', image_path: sharedImg } });
+  assert.equal(sharedFilm.status, 201);
+  assert.equal(sharedProj.status, 201);
+
+  assert.equal((await api('DELETE', `/api/admin/films/${sharedFilm.body.id}`)).status, 200);
+  assert.equal(existsOnDisk(sharedImg), true, 'shared file MUST remain when still referenced by another record');
+
+  assert.equal((await api('DELETE', `/api/admin/projects/${sharedProj.body.id}`)).status, 200);
+  assert.equal(existsOnDisk(sharedImg), false, 'shared file is deleted once the last reference is removed');
+
+  // 5. Static /images/... and external https://... URLs are never touched
+  const staticAssetOnDisk = path.join(__dirname, '..', 'public', 'images', 'iancu.jpeg');
+  assert.equal(fs.existsSync(staticAssetOnDisk), true, 'static git-tracked image exists before test');
+
+  const staticFilm = await api('POST', '/api/admin/films', {
+    body: { title: 'Static & External Film', poster_path: '/images/iancu.jpeg' }
+  });
+  assert.equal(staticFilm.status, 201);
+  assert.equal((await api('PUT', `/api/admin/films/${staticFilm.body.id}`, {
+    body: { poster_path: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23' }
+  })).status, 200);
+  assert.equal(fs.existsSync(staticAssetOnDisk), true, 'static /images/iancu.jpeg is never touched on replacement');
+  assert.equal((await api('DELETE', `/api/admin/films/${staticFilm.body.id}`)).status, 200);
+  assert.equal(fs.existsSync(staticAssetOnDisk), true, 'static /images/iancu.jpeg is never touched on delete');
+
+  // Reset about avatar back to static /images/iancu.jpeg and verify aboutAvatar upload is cleaned up
+  assert.equal((await api('PUT', '/api/admin/about', { body: { avatar_path: '/images/iancu.jpeg' } })).status, 200);
+  assert.equal(existsOnDisk(aboutAvatar), false, 'uploaded about avatar deleted when replaced by static /images/iancu.jpeg');
+  assert.equal(fs.existsSync(staticAssetOnDisk), true, 'static /images/iancu.jpeg remains intact');
+
+  // 6. pruneOrphanedUploads & cleanUploads CLI: deletes unreferenced files older than minAgeMs while preserving referenced & fresh in-flight files
+  const refImg = await uploadImg('kept-referenced.png');
+  const keepProj = await api('POST', '/api/admin/projects', { body: { title: 'Kept Referenced Project', image_path: refImg } });
+  assert.equal(keepProj.status, 201);
+
+  const freshOrphanImg = await uploadImg('fresh-orphan.png');
+  const oldOrphanImg = await uploadImg('old-orphan.png');
+  const oldOrphanAud = await uploadAud('old-orphan.mp3');
+
+  // Backdate oldOrphanImg, oldOrphanAud, and refImg by 2 hours so refImg is also old (testing reference preservation vs age)
+  const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+  fs.utimesSync(diskPath(oldOrphanImg), twoHoursAgo, twoHoursAgo);
+  fs.utimesSync(diskPath(oldOrphanAud), twoHoursAgo, twoHoursAgo);
+  fs.utimesSync(diskPath(refImg), twoHoursAgo, twoHoursAgo);
+
+  // Dry run via CLI (--dry-run) does not delete anything
+  const dryCli = spawnSync(process.execPath, [path.join(__dirname, 'cleanUploads.js'), '--dry-run'], { env: ENV, encoding: 'utf8' });
+  assert.equal(dryCli.status, 0, dryCli.stderr || dryCli.stdout);
+  assert.match(dryCli.stdout, /\[WOULD DELETE\]/);
+  assert.equal(existsOnDisk(oldOrphanImg), true, 'dry-run preserves old orphan image');
+  assert.equal(existsOnDisk(oldOrphanAud), true, 'dry-run preserves old orphan audio');
+
+  // Default run (minAgeMs = 1h) deletes aged orphans, preserves fresh in-flight orphan and aged referenced file
+  const defaultCli = spawnSync(process.execPath, [path.join(__dirname, 'cleanUploads.js')], { env: ENV, encoding: 'utf8' });
+  assert.equal(defaultCli.status, 0, defaultCli.stderr || defaultCli.stdout);
+  assert.equal(existsOnDisk(oldOrphanImg), false, 'aged orphan image deleted by pruneOrphanedUploads');
+  assert.equal(existsOnDisk(oldOrphanAud), false, 'aged orphan audio deleted by pruneOrphanedUploads');
+  assert.equal(existsOnDisk(freshOrphanImg), true, 'fresh in-flight orphan (< minAgeMs) preserved');
+  assert.equal(existsOnDisk(refImg), true, 'referenced upload preserved even when older than minAgeMs');
+
+  // Run with --all (minAgeMs = 0) deletes the fresh orphan while still preserving the referenced upload
+  const allCli = spawnSync(process.execPath, [path.join(__dirname, 'cleanUploads.js'), '--all'], { env: ENV, encoding: 'utf8' });
+  assert.equal(allCli.status, 0, allCli.stderr || allCli.stdout);
+  assert.equal(existsOnDisk(freshOrphanImg), false, '--all deletes fresh orphan immediately');
+  assert.equal(existsOnDisk(refImg), true, '--all still preserves referenced upload');
+
+  // Clean up test project
+  assert.equal((await api('DELETE', `/api/admin/projects/${keepProj.body.id}`)).status, 200);
+  assert.equal(existsOnDisk(refImg), false, 'refImg deleted when its project is deleted');
+});
+
 // ---------- Logout & brute-force protection ----------
 test('logout invalidates the session', async () => {
   assert.equal((await api('POST', '/api/auth/logout')).status, 200);

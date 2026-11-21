@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../db');
 const v = require('../validate');
+const { deleteMediaIfUnreferenced } = require('../mediaCleanup');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
@@ -153,7 +154,7 @@ adminRouter.put('/:id', (req, res) => {
   try {
     const id = v.parseId(req.params.id);
     if (!id) return badId(res);
-    const existing = db.prepare('SELECT id FROM films WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT id, poster_path FROM films WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: 'Film not found' });
 
     const { data, error } = v.applySchema(req.body, FILM_SCHEMA);
@@ -165,6 +166,10 @@ adminRouter.put('/:id', (req, res) => {
       db.prepare(
         `UPDATE films SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`
       ).run(...cols.map(c => data[c]), id);
+
+      if ('poster_path' in data && existing.poster_path && existing.poster_path !== data.poster_path) {
+        deleteMediaIfUnreferenced(db, existing.poster_path);
+      }
     }
     res.json(present(db.prepare('SELECT * FROM films WHERE id = ?').get(id)));
   } catch (err) {
@@ -191,8 +196,22 @@ adminRouter.delete('/:id', (req, res) => {
   try {
     const id = v.parseId(req.params.id);
     if (!id) return badId(res);
+    const existing = db.prepare('SELECT id, poster_path FROM films WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Film not found' });
+
+    const stillRows = db.prepare('SELECT image_path FROM film_images WHERE film_id = ?').all(id);
     const r = db.prepare('DELETE FROM films WHERE id = ?').run(id);
     if (!r.changes) return res.status(404).json({ error: 'Film not found' });
+
+    const candidatePaths = new Set();
+    if (existing.poster_path) candidatePaths.add(existing.poster_path);
+    for (const row of stillRows) {
+      if (row.image_path) candidatePaths.add(row.image_path);
+    }
+    for (const mediaPath of candidatePaths) {
+      deleteMediaIfUnreferenced(db, mediaPath);
+    }
+
     res.json({ message: 'Film deleted', id });
   } catch (err) {
     console.error('Error deleting film:', err);
@@ -274,8 +293,16 @@ adminRouter.delete('/images/:imageId', (req, res) => {
   try {
     const id = v.parseId(req.params.imageId);
     if (!id) return badId(res);
+    const existing = db.prepare('SELECT id, image_path FROM film_images WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Image not found' });
+
     const r = db.prepare('DELETE FROM film_images WHERE id = ?').run(id);
     if (!r.changes) return res.status(404).json({ error: 'Image not found' });
+
+    if (existing.image_path) {
+      deleteMediaIfUnreferenced(db, existing.image_path);
+    }
+
     res.json({ message: 'Image removed', id });
   } catch (err) {
     console.error('Error removing film image:', err);

@@ -30,10 +30,12 @@ This document is the authoritative source of truth for the Ioesspie portfolio we
 │   ├── sessionStore.js         # Custom SQLiteSessionStore for express-session
 │   ├── password.js             # Node crypto.scrypt password hashing & timing-safe verification
 │   ├── validate.js             # Shared input normalizers & schema validation helpers
+│   ├── mediaCleanup.js         # Reference-checked uploaded media deletion & orphan sweep helpers
 │   ├── backupTrigger.js        # Admin backup runners (systemd & local modes)
 │   ├── seed.js                 # CLI: run migrations, create admin, seed 4 sample films if empty
 │   ├── importDefaults.js       # CLI: idempotent importer from server/default-content/*.json
 │   ├── setPassword.js          # CLI: create/update admin password & clear sessions
+│   ├── cleanUploads.js         # CLI: scan & prune orphaned uploaded files (--dry-run, --all)
 │   ├── test.js                 # Integration tests for API routes (temp DB & uploads)
 │   ├── backup-route.test.js    # Unit/integration tests for /api/admin/backup & backupTrigger
 │   ├── middleware/
@@ -184,12 +186,16 @@ All `/api/*` responses include `Cache-Control: no-store`. All `/api/admin/*` rou
   - **Audio (`<= 20 MB`):** `.mp3`, `.ogg`, `.wav`, `.flac`, `.m4a`.
 - **Serving:** Mounted at `/uploads` via `express.static(UPLOADS_DIR, { dotfiles: 'deny', index: false })` with `X-Content-Type-Options: nosniff`.
 - **Flow:** Upload file first via `/api/admin/upload/*`, then pass returned `/uploads/...` path when creating/updating films, stills, projects, about, or tracks.
+- **Lifecycle & Orphan Cleanup (`server/mediaCleanup.js`, `server/cleanUploads.js`):**
+  - When a track, film, film still, project, or About profile is updated with a new media path or deleted, `deleteMediaIfUnreferenced(db, oldPath)` checks all 6 upload columns (`films.poster_path`, `film_images.image_path`, `projects.image_path`, `about.avatar_path`, `tracks.album_art_path`, `tracks.audio_path`) and unlinks the file from `UPLOADS_DIR` if no row references it.
+  - Only strict `/uploads/(images|audio)/<16-hex>.<ext>` paths inside `UPLOADS_DIR` are ever unlinked; static `/images/...` assets and external `https://...` URLs are never touched.
+  - `npm run clean-uploads` (`node server/cleanUploads.js [--dry-run] [--all]`) scans `UPLOADS_DIR` and prunes orphaned uploads older than 1 hour (or immediately with `--all`).
 
 ---
 
-## 8. Backup Architecture (Task 1 & Task 2 Implemented in Repo)
+## 8. Backup Architecture (Task 1 & Task 2 Live in Production)
 
-Full operational details and disaster recovery runbooks live in [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md). *(Both Task 1 and Task 2 are implemented and tested in Git; manual OCI Console setup, Oracle VM deployment, and MacBook `launchd` installation remain manual operator steps.)*
+Full operational details and disaster recovery runbooks live in [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md). *(Both Task 1 and Task 2 are deployed and live-verified across Oracle VM, private OCI Object Storage, and MacBook `launchd`, including an offline restore verification.)*
 
 ### Implemented (Task 1 — Server-Side & Local Foundation)
 - **Creation (`scripts/backup/backup.js create`):**
@@ -237,7 +243,7 @@ For full Oracle Cloud VM, systemd, Nginx, Polkit, DNS, and recovery documentatio
   - Nginx requires `proxy_read_timeout 900s` / `proxy_send_timeout 900s` on `location = /api/admin/backup` to match Express's 15-minute runner timeout.
   - `deploy/polkit/50-ioesspie-backup.rules` (mode `0644`) grants `ioesspie` permission to `start` `ioesspie-backup.service` over D-Bus.
 
-> **Verification boundary:** Key live Oracle VM facts (Ubuntu 24.04.5 LTS `aarch64`, Node.js v22.23.4, `systemd 255`, `GNU tar 1.35`, `Etc/UTC`, `ioesspie` `uid=107`, active `ioesspie.service`, Nginx with Cloudflare Origin SSL) were verified via read-only SSH (see [`docs/infrastructure/ORACLE_SERVER.md`](docs/infrastructure/ORACLE_SERVER.md)). **Task 1 & Task 2 backup units, Polkit rule, and Nginx `/api/admin/backup` timeout config are implemented in Git (`development`) and not yet deployed to Oracle.**
+> **Verification status:** Live Oracle VM facts (Ubuntu 24.04.5 LTS `aarch64`, Node.js v22.23.4, `systemd 255`, `GNU tar 1.35`, `Etc/UTC`, `ioesspie` `uid=107`, active `ioesspie.service`, Nginx with Cloudflare Origin SSL & `/api/admin/backup` `900s` timeout) and all Task 1 & Task 2 backup units, Polkit rule (`POLKIT OK`), OCI Instance Principal transfer, and MacBook `launchd` pull + offline restore are **deployed and live-verified** (see [`docs/infrastructure/ORACLE_SERVER.md`](docs/infrastructure/ORACLE_SERVER.md)).
 
 ---
 
@@ -252,10 +258,12 @@ For full Oracle Cloud VM, systemd, Nginx, Polkit, DNS, and recovery documentatio
   - `npm run seed` — Run migrations, create admin from `.env`, seed 4 sample films if `films` is empty.
   - `npm run import-defaults` — Idempotently import `server/default-content/*.json`.
   - `npm run set-password -- <user> <pass>` — Update/create admin password (min 10 chars) and clear all sessions.
+  - `npm run clean-uploads -- [--dry-run] [--all]` — Prune unreferenced uploaded files in `UPLOADS_DIR` (skips files `< 1h` old unless `--all` is passed).
   - `npm test` — Run API integration tests (`server/test.js`, temp DB/uploads).
   - `npm run test:backup` — Run backup, OCI transfer, MacBook pull & route tests (`scripts/backup/test/{backup,transfer,pull-macbook}.test.js` + `server/backup-route.test.js`, temp dirs & in-process mock HTTP).
   - `npm run backup` / `backup:list` / `backup:status` / `backup:validate` — Local macOS backup commands (requires `.env.backup.local`).
   - `npm run backup:pull` / `backup:pull:status` — MacBook read-only pull from OCI Object Storage (requires `~/.config/ioesspie/macbook-pull.env` or `MACBOOK_PULL_ENV`).
+  - `npm run deploy:oracle` — Safe one-command production deploy of pushed `main` to Oracle via `scripts/deploy-oracle.sh` (supports `--dry-run`, `--skip-tests`, `--force-units`, `--restart`).
 
 ---
 

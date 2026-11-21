@@ -1,6 +1,6 @@
 # Implementation Plan — Task 2: Off-Site Backups (OCI Object Storage & MacBook)
 
-> **Status:** Planned (NOT implemented). Do not treat this plan as evidence of existing behavior. Always inspect the current repository before starting implementation.
+> **Status:** Implemented, deployed to production (Oracle VM + OCI Object Storage + MacBook `launchd`), and end-to-end verified (including offline restore). See [`../progress/task-2-offsite-backups.md`](../progress/task-2-offsite-backups.md).
 
 ## Objective
 

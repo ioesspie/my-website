@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../db');
 const v = require('../validate');
+const { deleteMediaIfUnreferenced } = require('../mediaCleanup');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
@@ -89,7 +90,8 @@ adminRouter.put('/:id', (req, res) => {
   try {
     const id = v.parseId(req.params.id);
     if (!id) return res.status(400).json({ error: 'Invalid id' });
-    if (!db.prepare('SELECT id FROM tracks WHERE id = ?').get(id)) {
+    const existing = db.prepare('SELECT id, album_art_path, audio_path FROM tracks WHERE id = ?').get(id);
+    if (!existing) {
       return res.status(404).json({ error: 'Track not found' });
     }
 
@@ -103,6 +105,13 @@ adminRouter.put('/:id', (req, res) => {
     if (cols.length) {
       db.prepare(`UPDATE tracks SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`)
         .run(...cols.map(c => data[c]), id);
+
+      if ('album_art_path' in data && existing.album_art_path && existing.album_art_path !== data.album_art_path) {
+        deleteMediaIfUnreferenced(db, existing.album_art_path);
+      }
+      if ('audio_path' in data && existing.audio_path && existing.audio_path !== data.audio_path) {
+        deleteMediaIfUnreferenced(db, existing.audio_path);
+      }
     }
     res.json(present(db.prepare('SELECT * FROM tracks WHERE id = ?').get(id)));
   } catch (err) {
@@ -137,8 +146,15 @@ adminRouter.delete('/:id', (req, res) => {
   try {
     const id = v.parseId(req.params.id);
     if (!id) return res.status(400).json({ error: 'Invalid id' });
+    const existing = db.prepare('SELECT id, album_art_path, audio_path FROM tracks WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Track not found' });
+
     const r = db.prepare('DELETE FROM tracks WHERE id = ?').run(id);
     if (!r.changes) return res.status(404).json({ error: 'Track not found' });
+
+    if (existing.album_art_path) deleteMediaIfUnreferenced(db, existing.album_art_path);
+    if (existing.audio_path) deleteMediaIfUnreferenced(db, existing.audio_path);
+
     res.json({ message: 'Track deleted', id });
   } catch (err) {
     console.error('Error deleting track:', err);
