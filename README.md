@@ -1,196 +1,133 @@
-# Ioesspie's Hi-Fi Portfolio — backend
+# Ioesspie — Hi-Fi Vinyl Portfolio & Film Review Studio
 
-Vinyl-themed portfolio served by a small **Node.js + Express + SQLite** backend with
-session-based admin authentication and local file uploads.
+**Live website:** [https://iancujelea.com](https://iancujelea.com)
 
-## Requirements
+**Ioesspie** is a personal retro vinyl-themed portfolio, film review publication, and analog sound lounge built with **Node.js, Express, SQLite, and vanilla JavaScript**. It pairs an interactive turntable listening experience with a self-hosted CMS for managing film reviews, software projects, music tracks, and site settings.
 
-- **Node.js 20 or newer** (22 LTS recommended) — https://nodejs.org
+---
 
-## First-time setup
+## What the Website Does
 
+### Public Site (`/`)
+- **Interactive Vinyl Turntable Player:** Stream custom-uploaded audio tracks with album artwork, turntable playback controls, and optional synthesized vinyl crackle ambience powered by the Web Audio API.
+- **Film Reviews:** Browse published reviews with half-star ratings (0–10), genre filtering, posters, curated still galleries, detailed metadata, and Letterboxd links.
+- **Portfolio Projects:** Showcase projects with descriptions, tech stacks, cover imagery, and multiple labeled links (live demos, repositories, articles).
+- **About Me:** Personal profile with headline, location, bio, skills, and portrait.
+- **Contact Form:** Retro-styled transmission form protected by Cloudflare Turnstile (managed CAPTCHA), a hidden honeypot field, and per-IP rate limiting, with email delivery via Resend.
+
+### Admin Studio (`/admin`)
+- **Session-Authenticated Dashboard:** Manage all site content from a single interface backed by HttpOnly session cookies.
+- **Film Review Editor:** Create drafts, publish/unpublish reviews, upload posters and stills with focal-point positioning/zoom, and optionally pull movie metadata from **TMDB** (title, year, director, genres, cast, poster, runtime, crew, and synopsis).
+- **Music Library:** Upload audio files and album artwork, edit track metadata, and switch the active turntable track.
+- **Projects, About & Settings:** Full CRUD for projects and links, About Me profile updates, vinyl crackle defaults, and an on-demand backup trigger.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **Backend** | Node.js (`>=20`, 22 LTS recommended), Express, SQLite (`better-sqlite3` in WAL mode), `express-session`, `multer` |
+| **Frontend** | Vanilla HTML5, CSS3, Vanilla JavaScript, Tailwind CSS, Font Awesome, Web Audio API |
+| **External Services** | Resend (contact email), Cloudflare Turnstile (CAPTCHA), TMDB API (optional movie lookup) |
+| **Testing** | Node.js built-in test runner (`node --test`) |
+| **Production & Ops** | Oracle Cloud ARM64 VM (Ubuntu, Nginx HTTPS reverse proxy, `systemd`, Polkit) + automated 3-tier backup pipeline (Oracle VM → OCI Object Storage → MacBook `launchd` read-only sync) |
+
+---
+
+## Architecture & Security Highlights
+
+- **Strict Static Whitelist:** Only explicitly permitted public files and `/uploads` are served; the repository root, `.env`, `data/`, and `server/` are never exposed over HTTP.
+- **Authentication & Protection:** `crypto.scrypt` password hashing with timing-safe verification, SQLite-backed `HttpOnly` `SameSite=Lax` sessions, per-session CSRF token verification on backup triggers, and per-IP rate limiting on login and contact endpoints.
+- **Safe Media Lifecycle:** Uploaded images (`<= 5 MB`) and audio (`<= 20 MB`) are validated by extension and MIME type, stored under random hex filenames, and automatically cleaned up when no longer referenced in the database.
+- **Zero-Downtime Backups:** Uses SQLite's online backup API (`db.backup()`) on a read-only connection alongside timestamp-filtered upload archives, checksum verification, off-site OCI Object Storage replication, and read-only MacBook sync.
+
+---
+
+## Quick Start (Local Development)
+
+### Requirements
+- **Node.js 20 or newer** (22 LTS recommended)
+
+### Setup
 ```bash
+git clone <repository-url>
 cd "my website"
 npm install
-cp .env.example .env        # skip if .env already exists; then edit the values
-npm run seed                # creates DB, admin account, and the 4 sample reviews
-npm start                   # → http://localhost:3000
+cp .env.example .env    # edit SESSION_SECRET, ADMIN_PASSWORD, and optional API keys
+npm run seed            # runs migrations, creates admin user, seeds sample films if empty
+npm start               # starts server at http://localhost:3000
 ```
 
-Open **http://localhost:3000** — not the HTML file directly. Opening `iancu.html`
-via `file://` shows the page shell but reviews/music can't load, because the
-browser can't call the API from a `file://` page.
+Open **http://localhost:3000** for the public site and **http://localhost:3000/admin** for the admin studio.
 
-| Command | What it does |
+> **Note:** Always access the site through the Express server (`http://localhost:3000`), not by opening `iancu.html` via `file://`, since the frontend loads content from `/api/*`.
+
+---
+
+## Useful Commands
+
+| Command | Description |
 |---|---|
-| `npm start` | Run the server |
-| `npm run dev` | Run with auto-restart on file changes |
-| `npm run seed` | Apply migrations, create admin (if missing), seed sample reviews (only if the films table is empty). Safe to re-run. |
-| `npm run set-password -- admin <new-password>` | Change the admin password (logs out all sessions) |
-| `npm test` | Integration tests against a temporary DB (never touches your real data) |
+| `npm start` | Start the production/local server (auto-applies SQLite migrations) |
+| `npm run dev` | Start the server with auto-reload (`node --watch`) |
+| `npm run seed` | Run migrations, create the admin account if missing, and seed sample reviews if empty |
+| `npm run import-defaults` | Idempotently import default content from `server/default-content/*.json` |
+| `npm run set-password -- <user> <pass>` | Create or update an admin password (min 10 chars) and invalidate all active sessions |
+| `npm run clean-uploads -- [--dry-run] [--all]` | Remove orphaned files in `uploads/` no longer referenced by the database |
+| `npm test` | Run API integration tests against a temporary database and uploads directory |
+| `npm run test:backup` | Run backup, OCI transfer, MacBook pull, and backup-route test suites |
+| `npm run backup` / `backup:status` | Create or inspect local macOS backups (requires `.env.backup.local`) |
+| `npm run deploy:oracle` | Deploy pushed `main` to the Oracle Cloud VM (see deployment docs) |
 
-## Admin dashboard
+---
 
-Open **http://localhost:3000/admin** and sign in with your admin account.
-It manages film reviews (create, edit, publish/unpublish, delete, poster + stills, metadata),
-the music library (upload audio/artwork, choose the current track) and site settings
-(vinyl-crackle default). It uses only the API below; login is the server's HttpOnly session cookie.
-The `/admin` page itself is just a login shell — all data and actions are enforced server-side.
+## Environment Configuration
 
-## Where data lives
+Copy [`.env.example`](.env.example) to `.env` for local development. Key variables:
 
-| What | Where | In git? |
+| Variable | Required | Purpose |
 |---|---|---|
-| Database (reviews, tracks, settings, admin, sessions) | `data/portfolio.db` | No |
-| Uploaded images / audio | `uploads/images/`, `uploads/audio/` | No |
-| Secrets | `.env` | No |
-| Schema | `migrations/*.sql` | Yes |
+| `SESSION_SECRET` | Yes | Random string (`>= 16` chars) used to sign session cookies |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | For `seed` | Initial admin credentials created by `npm run seed` |
+| `HOST` / `PORT` / `NODE_ENV` | Optional | Server bind address (default `127.0.0.1:3000`) and environment mode |
+| `DB_PATH` / `UPLOADS_DIR` | Optional | Override default `./data/portfolio.db` and `./uploads` paths |
+| `RESEND_API_KEY` | For contact | Secret Resend API key for delivering contact form emails |
+| `CONTACT_FROM_EMAIL` / `CONTACT_TO_EMAIL` | Optional | Sender and recipient addresses for contact transmissions |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Optional | Cloudflare Turnstile keys (defaults to Cloudflare's test pass keys locally) |
+| `TMDB_API_KEY` | Optional | Enables movie search & metadata import in the Admin review editor |
+| `ADMIN_BACKUP_MODE` | Optional | Enables the Admin "Create Backup" button (`systemd` in prod, `local` in dev) |
 
-**Backup**: never copy the live `portfolio.db` file by itself (it runs in WAL mode). Production uses the tooling in `scripts/backup/` (SQLite online backup + uploads archive, systemd timer) — see [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md). For a quick local copy, stop the server first or use `sqlite3 data/portfolio.db ".backup backup.db"`.
+---
 
-## Schema changes
+## Project Structure
 
-Migrations in `migrations/` run automatically, in filename order, on `npm start`/`npm run seed`.
-Applied files are recorded in the `_migrations` table and each runs in a transaction.
-**Never edit an applied migration** — add a new file, e.g. `003_add_watch_date.sql`.
-
-## API
-
-Public (read-only, no login): only published reviews are returned.
-
-| Method | Path |
-|---|---|
-| GET | `/api/films` (optional `?genre=Drama`) |
-| GET | `/api/films/genres` |
-| GET | `/api/films/:id` |
-| GET | `/api/projects` |
-| GET | `/api/projects/:id` |
-| GET | `/api/about` |
-| GET | `/api/tracks` |
-| GET | `/api/tracks/current` |
-| GET | `/api/settings` |
-| GET | `/api/contact/config` |
-| POST | `/api/contact` (`{ "name", "email", "message", "turnstileToken" }`) |
-
-Auth:
-
-| Method | Path | Body |
-|---|---|---|
-| POST | `/api/auth/login` | `{ "username", "password" }` → sets `hifi.sid` HttpOnly cookie |
-| POST | `/api/auth/logout` | |
-| GET | `/api/auth/check` | |
-
-Admin (session cookie required; otherwise `401`):
-
-| Method | Path | Notes |
-|---|---|---|
-| GET | `/api/admin/films`, `/api/admin/films/:id` | includes drafts |
-| POST | `/api/admin/films` | create (defaults to `draft`) |
-| PUT | `/api/admin/films/:id` | partial update |
-| POST | `/api/admin/films/:id/publish` · `/unpublish` | |
-| DELETE | `/api/admin/films/:id` | stills are deleted too |
-| POST | `/api/admin/films/:id/images` | `{ image_path, caption?, sort_order? }` |
-| DELETE | `/api/admin/films/images/:imageId` | |
-| GET | `/api/admin/projects`, `/api/admin/projects/:id` | includes drafts |
-| POST | `/api/admin/projects` | create (defaults to `published`) |
-| PUT | `/api/admin/projects/:id` | partial update |
-| POST | `/api/admin/projects/:id/publish` · `/unpublish` | |
-| DELETE | `/api/admin/projects/:id` | |
-| GET | `/api/admin/about` | read site-wide About Me profile |
-| PUT | `/api/admin/about` | update `{ name, headline?, location?, bio, skills?, avatar_path? }` |
-| POST | `/api/admin/tracks` | `{ title, audio_path, artist?, album?, album_art_path? }` |
-| PUT | `/api/admin/tracks/:id` | partial update |
-| PUT | `/api/admin/tracks/:id/set-current` | |
-| DELETE | `/api/admin/tracks/:id` | |
-| PUT | `/api/admin/settings` | `{ crackle_enabled?: bool, crackle_volume?: 0–1 }` |
-| GET | `/api/admin/movies/search?q=` | TMDB autocomplete → `{ results: [{ id, title, year, poster }] }` (needs `TMDB_API_KEY`) |
-| GET | `/api/admin/movies/:id` | TMDB details → `{ film: {title, year, director, genre, cast_members, poster_path}, metadata }`; read-only, never saves |
-| POST | `/api/admin/upload/image` | multipart field `file`; jpg/png/webp ≤ 5 MB → `{ path }` |
-| POST | `/api/admin/upload/audio` | multipart field `file`; mp3/ogg/wav/flac/m4a ≤ 20 MB → `{ path }` |
-
-Film fields: `title` (required), `year` ("1984"), `director`, `genre` and `cast_members`
-(array or comma-separated string), `rating` (integer **0–10 half-stars**: 7 = ★★★½),
-`teaser`, `review`, `poster_path`, `letterboxd_url` (letterboxd.com / boxd.it),
-`status` (`draft`/`published`), `metadata` (any JSON object).
-
-Upload flow: upload the file first → use the returned `path` as `poster_path`,
-`image_path`, `album_art_path` or `audio_path`.
-
-## TMDB import (optional)
-
-The **New review** form has an *Import from TMDB* search box. Picking a result fills the title, year,
-director, genres, cast (first 10, billing order) and poster, and puts everything else (runtime,
-synopsis, tagline, companies, countries, languages, budget, revenue, keywords, key crew, …) into
-*Additional metadata*. It never touches rating, teaser, review or Letterboxd link, and nothing is saved
-until you press Save. Set `TMDB_API_KEY` in `.env` and restart. No database changes are involved.
-
-This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's terms require showing that
-notice and the TMDB logo (https://www.themoviedb.org/about/logos-attribution) in an About/Credits area of
-any public site that displays TMDB data.
-
-## Audio sources & licensing
-
-- **Playable:** files you upload (MP3 is the safest choice; OGG, WAV, FLAC, M4A/AAC
-  work in all current major browsers), or a direct `https://` link to an audio file.
-- **Not playable:** YouTube, Spotify, SoundCloud, Apple Music page URLs. These are web pages,
-  not audio files, and those platforms' terms forbid extracting their audio. The API rejects them.
-- **Licensing:** only host music you have the right to publish — your own work,
-  Creative Commons / royalty-free music (follow attribution terms), or tracks whose license
-  explicitly allows web streaming. Buying a track for personal listening usually does **not**
-  grant the right to stream it to the public.
-- Browsers block audio until the visitor interacts with the page; playback starts when the
-  turntable is started/cued.
-
-## Trying the admin API without a dashboard (curl)
-
-```bash
-# log in (stores the session cookie in cookies.txt)
-curl -c cookies.txt -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"YOUR_PASSWORD"}' http://localhost:3000/api/auth/login
-
-# create a draft review
-curl -b cookies.txt -H 'Content-Type: application/json' \
-  -d '{"title":"Paris, Texas","year":"1984","director":"Wim Wenders","genre":"Drama","rating":9}' \
-  http://localhost:3000/api/admin/films
-
-# publish it (use the id returned above)
-curl -b cookies.txt -X POST http://localhost:3000/api/admin/films/5/publish
-
-# upload a song, add it as a track, make it current
-curl -b cookies.txt -F file=@song.mp3 http://localhost:3000/api/admin/upload/audio
-curl -b cookies.txt -H 'Content-Type: application/json' \
-  -d '{"title":"My Song","artist":"Me","audio_path":"/uploads/audio/<returned-name>.mp3"}' \
-  http://localhost:3000/api/admin/tracks
-curl -b cookies.txt -X PUT http://localhost:3000/api/admin/tracks/1/set-current
+```text
+.
+├── server/               # Express app, SQLite DB, auth, middleware, API routes & tests
+├── migrations/           # Append-only numbered SQL schema migrations (auto-applied)
+├── scripts/backup/       # Backup, validation, OCI off-site sync, MacBook pull & restore CLIs
+├── deploy/               # systemd units, Polkit rules, launchd plist & env templates
+├── docs/                 # Infrastructure, backup runbooks, plans & progress logs
+├── public/               # Static public assets (favicons, manifest, images)
+├── iancu.html / .js / mainStyle.css   # Public portfolio frontend
+└── admin.html / .js / admin.css       # Admin studio frontend
 ```
 
-## Contact form email delivery & Cloudflare Turnstile CAPTCHA
+Runtime data (`data/portfolio.db`, `uploads/`, and `.env`) is git-ignored.
 
-When a visitor presses **Send Transmission** in the Contact section, the form validates their inputs,
-saves their draft, and opens a retro-styled verification modal. The visitor is verified through
-**Cloudflare Turnstile**'s managed mode without intrusive puzzles. Upon verification, the frontend
-submits `POST /api/contact` to the Express backend, which:
+---
 
-1. Validates the visitor's name, email, and message.
-2. Rejects spam bots filling the hidden honeypot field.
-3. Enforces an in-memory rate limit (5 attempts per IP per 15 minutes).
-4. Verifies the Turnstile token with Cloudflare's Siteverify API (`https://challenges.cloudflare.com/turnstile/v0/siteverify`).
-5. Transmits the email safely to `ianculjelea@gmail.com` via the [Resend](https://resend.com) HTTP API with Reply-To set to the visitor.
+## Documentation
 
-Configure these variables in `.env` (or your hosting provider's environment settings):
+- **Architecture, Schema & Full API Reference:** [`PROJECT.md`](PROJECT.md)
+- **Documentation Hub:** [`docs/README.md`](docs/README.md)
+- **Oracle Cloud Deployment & Operations:** [`docs/infrastructure/ORACLE_SERVER.md`](docs/infrastructure/ORACLE_SERVER.md)
+- **Backup & Disaster Recovery Manual:** [`docs/BACKUP_GUIDE.md`](docs/BACKUP_GUIDE.md)
 
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `RESEND_API_KEY` | Yes | — | Your secret Resend API key (`re_...`). Kept secret on backend only. |
-| `CONTACT_FROM_EMAIL` | Optional | `Portfolio Contact <onboarding@resend.dev>` | Sender address authorized in your Resend account. |
-| `CONTACT_TO_EMAIL` | Optional | `ianculjelea@gmail.com` | Fixed recipient email address where contact messages are delivered. |
-| `TURNSTILE_SITE_KEY` | Optional | `1x00000000000000000000AA` | Public Cloudflare Turnstile site key (managed mode). Defaults to Cloudflare's testing pass key. |
-| `TURNSTILE_SECRET_KEY` | Optional | `1x0000000000000000000000000000000AA` | Secret Cloudflare Turnstile key for server-side siteverify. Defaults to Cloudflare's testing pass secret. |
+---
 
-## Deploying later
+## Notices
 
-Any host that runs Node and has a **persistent disk** (Render, Railway, Fly.io, a VPS).
-Set `NODE_ENV=production`, a fresh `SESSION_SECRET`, `RESEND_API_KEY`, `CONTACT_FROM_EMAIL`,
-`CONTACT_TO_EMAIL`, `TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY`, serve over HTTPS, and mount the persistent disk for `data/` and `uploads/`
-(or point `DB_PATH` / `UPLOADS_DIR` at it).
-Hosts with ephemeral filesystems (e.g. free tiers without a disk, serverless) will lose data on redeploy.
+- **TMDB Attribution:** This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **Audio Hosting & Licensing:** The turntable player supports uploaded audio files (MP3, OGG, WAV, FLAC, M4A) and direct audio file URLs. Streaming platform page URLs (YouTube, Spotify, SoundCloud, Apple Music) are rejected. Only host audio you have the right to stream publicly.

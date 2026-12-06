@@ -277,4 +277,3 @@ For full Oracle Cloud VM, systemd, Nginx, Polkit, DNS, and recovery documentatio
   - `server/seed.js` combines admin creation with sample film seeding.
   - `server/importDefaults.js` deletes/replaces existing `project_links` for matching project titles during import.
   - `.DS_Store` is currently tracked in Git.
-  - `README.md` still mentions stopping the server or `sqlite3 .backup` for quick local copies alongside pointing to `docs/BACKUP_GUIDE.md`.
